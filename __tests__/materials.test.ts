@@ -35,6 +35,20 @@ describe('material rendering & readability differentiation', () => {
     }
   });
 
+  it('increases backdrop density for overlay menus, sheets, and drawers while staying translucent', () => {
+    for (const dark of [false, true]) {
+      const glassSubtle = resolveSurfaceOpacity('glass', dark, 'card', 'subtle');
+      const glassOverlay = resolveSurfaceOpacity('glass', dark, 'card', 'overlay');
+      expect(glassOverlay).toBeGreaterThan(glassSubtle);
+      expect(glassOverlay).toBeLessThan(1);
+
+      const frostedSubtle = resolveSurfaceOpacity('frosted', dark, 'paper', 'subtle');
+      const frostedOverlay = resolveSurfaceOpacity('frosted', dark, 'paper', 'overlay');
+      expect(frostedOverlay).toBeGreaterThan(frostedSubtle);
+      expect(frostedOverlay).toBeLessThan(1);
+    }
+  });
+
   it('formats rgba colors safely', () => {
     expect(rgba('#141E16', 0.44)).toBe('rgba(20, 30, 22, 0.44)');
     expect(rgba('#invalid', 0.5)).toBe('#invalid');

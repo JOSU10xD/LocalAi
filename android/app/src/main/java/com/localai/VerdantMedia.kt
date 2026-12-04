@@ -781,6 +781,11 @@ class VerdantGlassViewManager : SimpleViewManager<VerdantGlassAndroidView>() {
     view.update(material = material ?: "frosted")
   }
 
+  @ReactProp(name = "intensity")
+  fun setIntensity(view: VerdantGlassAndroidView, intensity: String?) {
+    view.update(intensity = intensity ?: "subtle")
+  }
+
   @ReactProp(name = "isDark")
   fun setIsDark(view: VerdantGlassAndroidView, isDark: Boolean) {
     view.update(isDark = isDark)
@@ -804,6 +809,7 @@ class VerdantGlassViewManager : SimpleViewManager<VerdantGlassAndroidView>() {
 
 class VerdantGlassAndroidView(context: Context) : View(context) {
   private var materialMode = "frosted"
+  private var intensityMode = "subtle"
   private var darkMode = false
   private var radiusDp = 20f
   private var baseColor = Color.TRANSPARENT
@@ -820,12 +826,14 @@ class VerdantGlassAndroidView(context: Context) : View(context) {
 
   fun update(
     material: String = materialMode,
+    intensity: String = intensityMode,
     isDark: Boolean = darkMode,
     cornerRadius: Float = radiusDp,
     fallbackColor: Int = baseColor,
     glassTint: Int = tintColor,
   ) {
     materialMode = material
+    intensityMode = intensity
     darkMode = isDark
     radiusDp = cornerRadius
     baseColor = fallbackColor
@@ -856,16 +864,17 @@ class VerdantGlassAndroidView(context: Context) : View(context) {
       rimPaint.color = Color.TRANSPARENT
       return
     }
+    val isOverlay = intensityMode == "overlay"
     if (materialMode == "frosted") {
-      val top = blendColor(baseColor, if (darkMode) 0.78f else 0.82f)
-      val bot = blendColor(baseColor, if (darkMode) 0.72f else 0.76f)
+      val top = blendColor(baseColor, if (isOverlay) (if (darkMode) 0.86f else 0.88f) else (if (darkMode) 0.78f else 0.82f))
+      val bot = blendColor(baseColor, if (isOverlay) (if (darkMode) 0.82f else 0.84f) else (if (darkMode) 0.72f else 0.76f))
       fillPaint.shader = android.graphics.LinearGradient(0f, 0f, 0f, h, top, bot, android.graphics.Shader.TileMode.CLAMP)
       rimPaint.color = Color.argb(if (darkMode) 22 else 110, 255, 255, 255)
       rimPaint.strokeWidth = 1f * density
       return
     }
-    val topHighlight = Color.argb(if (darkMode) 36 else 184, 255, 255, 255)
-    val midBody = blendColor(baseColor, if (darkMode) 0.38f else 0.44f)
+    val topHighlight = Color.argb(if (darkMode) (if (isOverlay) 26 else 36) else (if (isOverlay) 160 else 184), 255, 255, 255)
+    val midBody = blendColor(baseColor, if (isOverlay) (if (darkMode) 0.74f else 0.78f) else (if (darkMode) 0.38f else 0.44f))
     val tintBottom = if (tintColor != Color.TRANSPARENT) blendColor(tintColor, if (darkMode) 0.14f else 0.10f) else midBody
     fillPaint.shader = android.graphics.LinearGradient(
       0f, 0f, width.toFloat(), h,

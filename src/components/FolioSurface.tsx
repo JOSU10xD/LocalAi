@@ -5,6 +5,7 @@ import { useAppearance } from '../theme';
 
 interface NativeGlassProps extends ViewProps {
   material: MaterialMode;
+  intensity?: 'subtle' | 'overlay';
   isDark: boolean;
   cornerRadius: number;
   fallbackColor: string;
@@ -28,10 +29,20 @@ export function rgba(hex: string, alpha: number): string {
 }
 
 export type SurfaceTone = 'card' | 'paper' | 'content';
+export type SurfaceIntensity = 'subtle' | 'overlay';
 
-export function resolveSurfaceOpacity(effective: MaterialMode, dark: boolean, tone: SurfaceTone): number {
+export function resolveSurfaceOpacity(
+  effective: MaterialMode,
+  dark: boolean,
+  tone: SurfaceTone,
+  intensity: SurfaceIntensity = 'subtle',
+): number {
   if (effective === 'solid') return 1;
   if (tone === 'content') return dark ? 0.94 : 0.96;
+  if (intensity === 'overlay') {
+    if (effective === 'frosted') return dark ? 0.84 : 0.86;
+    return dark ? 0.74 : 0.78;
+  }
   if (effective === 'frosted') return dark ? 0.74 : 0.78;
   return dark ? 0.36 : 0.42;
 }
@@ -46,6 +57,7 @@ export function FolioSurface({
   style,
   borderRadius = 20,
   tone = 'card',
+  intensity = 'subtle',
   interactive = false,
   grouped = false,
 }: {
@@ -53,13 +65,15 @@ export function FolioSurface({
   style?: StyleProp<ViewStyle>;
   borderRadius?: number;
   tone?: SurfaceTone;
+  intensity?: SurfaceIntensity;
   interactive?: boolean;
   grouped?: boolean;
 }) {
   const { palette, dark, material, reduceTransparency } = useAppearance();
   const baseHex = tone === 'content' || tone === 'card' ? palette.card : palette.paper;
   const effective: MaterialMode = reduceTransparency ? 'solid' : material;
-  const alpha = resolveSurfaceOpacity(effective, dark, tone);
+  const alpha = resolveSurfaceOpacity(effective, dark, tone, intensity);
+  const blurRadius = intensity === 'overlay' ? (effective === 'glass' ? 36 : 22) : (effective === 'glass' ? 26 : 14);
 
   const webMaterialStyle: ViewStyle | undefined = Platform.OS === 'web'
     ? effective === 'solid'
@@ -73,8 +87,8 @@ export function FolioSurface({
       : effective === 'frosted'
         ? ({
           backgroundColor: rgba(baseHex, alpha),
-          backdropFilter: 'blur(14px) saturate(118%)',
-          WebkitBackdropFilter: 'blur(14px) saturate(118%)',
+          backdropFilter: `blur(${blurRadius}px) saturate(122%)`,
+          WebkitBackdropFilter: `blur(${blurRadius}px) saturate(122%)`,
           borderColor: rgba(palette.line, 0.9),
           boxShadow: dark
             ? 'inset 0 1px 0 rgba(255,255,255,0.06), 0 6px 18px rgba(0,0,0,0.26)'
@@ -83,10 +97,10 @@ export function FolioSurface({
         : ({
           backgroundColor: rgba(baseHex, alpha),
           backgroundImage: dark
-            ? `linear-gradient(155deg, ${rgba('#FFFFFF', 0.14)} 0%, ${rgba(baseHex, 0.08)} 48%, ${rgba(palette.pine, 0.10)} 100%)`
-            : `linear-gradient(155deg, ${rgba('#FFFFFF', 0.72)} 0%, ${rgba(baseHex, 0.08)} 52%, ${rgba(palette.pine, 0.08)} 100%)`,
-          backdropFilter: 'blur(26px) saturate(210%) brightness(1.08)',
-          WebkitBackdropFilter: 'blur(26px) saturate(210%) brightness(1.08)',
+            ? `linear-gradient(155deg, ${rgba('#FFFFFF', intensity === 'overlay' ? 0.08 : 0.14)} 0%, ${rgba(baseHex, 0.08)} 48%, ${rgba(palette.pine, 0.10)} 100%)`
+            : `linear-gradient(155deg, ${rgba('#FFFFFF', intensity === 'overlay' ? 0.46 : 0.72)} 0%, ${rgba(baseHex, 0.08)} 52%, ${rgba(palette.pine, 0.08)} 100%)`,
+          backdropFilter: `blur(${blurRadius}px) saturate(${intensity === 'overlay' ? 165 : 210}%) brightness(${intensity === 'overlay' ? 1.03 : 1.08})`,
+          WebkitBackdropFilter: `blur(${blurRadius}px) saturate(${intensity === 'overlay' ? 165 : 210}%) brightness(${intensity === 'overlay' ? 1.03 : 1.08})`,
           borderColor: dark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.86)',
           boxShadow: dark
             ? `inset 0 1.5px 0 rgba(255,255,255,0.34), inset 0 -1px 0 rgba(255,255,255,0.08), 0 12px 32px rgba(0,0,0,0.42), 0 0 0 0.5px ${rgba(palette.pine, 0.22)}`
@@ -130,6 +144,7 @@ export function FolioSurface({
           pointerEvents="none"
           style={StyleSheet.absoluteFill}
           material={effective}
+          intensity={intensity}
           isDark={dark}
           cornerRadius={borderRadius}
           fallbackColor={baseHex}

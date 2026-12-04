@@ -320,7 +320,7 @@ export function ChatInput({
               transform: [{ translateY: menuAnim.translateY }, { scale: menuAnim.scale }],
             },
           ]}>
-          <FolioSurface borderRadius={radius.lg} tone="card" interactive style={styles.menuCard}>
+          <FolioSurface borderRadius={radius.lg} tone="card" intensity="overlay" interactive style={styles.menuCard}>
             <View style={styles.menuList}>
               {menuEntries.map((entry, idx) => (
                 <MenuActionRow
@@ -452,6 +452,8 @@ const makeStyles = (palette: Palette) => StyleSheet.create({
     left: -120,
     right: -120,
     bottom: -120,
+    backgroundColor: palette.scrim,
+    opacity: 0.45,
     zIndex: 25,
   },
   menuAnchor: {
@@ -462,8 +464,6 @@ const makeStyles = (palette: Palette) => StyleSheet.create({
     zIndex: 35,
   },
   menuCard: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: palette.line,
     ...Platform.select({
       ios: { shadowColor: palette.shadow, shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.9, shadowRadius: 22 },
       web: { boxShadow: `0 12px 32px ${palette.shadow}` } as object,

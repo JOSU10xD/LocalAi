@@ -6,13 +6,16 @@ import { FolioSurface } from './FolioSurface';
 import { useTactile } from './motion';
 import { VerdantMark } from './VerdantMark';
 
-export function ChatHeader({ temporary, modelLabel, modeLabel, onMenu, onNewChat, onModelPress, onSettings }: {
+export function ChatHeader({ temporary, modelLabel, modeLabel, downloadStatus, downloadFraction, onMenu, onNewChat, onModelPress, onDownloadPress, onSettings }: {
   temporary: boolean;
   modelLabel?: string;
   modeLabel?: string;
+  downloadStatus?: string;
+  downloadFraction?: number;
   onMenu: () => void;
   onNewChat: () => void;
   onModelPress: () => void;
+  onDownloadPress?: () => void;
   onSettings: () => void;
 }) {
   const { palette, styles } = useThemedStyles(makeStyles);
@@ -49,6 +52,26 @@ export function ChatHeader({ temporary, modelLabel, modeLabel, onMenu, onNewChat
             <FolioIcon name="chevron-down" size={11} color={palette.muted} />
           </FolioSurface>
         </Pressable>
+        {!!downloadStatus && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Model download: ${downloadStatus}`}
+            accessibilityHint="Open model download details"
+            onPress={() => { tactile('selection'); onDownloadPress?.(); }}
+            style={({ pressed }) => [styles.downloadPillWrap, pressed && styles.pressedFade]}>
+            <FolioSurface borderRadius={radius.pill} tone="card" style={styles.downloadPill}>
+              <Text style={styles.downloadText} numberOfLines={1}>{downloadStatus}</Text>
+              <View style={styles.downloadTrack}>
+                <View
+                  style={[
+                    styles.downloadFill,
+                    { width: `${Math.round(Math.max(0, Math.min(1, downloadFraction ?? 0)) * 100)}%` },
+                  ]}
+                />
+              </View>
+            </FolioSurface>
+          </Pressable>
+        )}
       </View>
 
       <View style={styles.trailing}>
@@ -104,6 +127,11 @@ const makeStyles = (color: Palette) => StyleSheet.create({
     borderColor: color.line,
   },
   subtitle: { fontFamily: fontMono, fontSize: 11, color: color.inkSoft, letterSpacing: 0.2 },
+  downloadPillWrap: { marginTop: 4, borderRadius: radius.pill, maxWidth: '100%' },
+  downloadPill: { paddingHorizontal: 10, paddingVertical: 4, gap: 3, alignItems: 'center' },
+  downloadText: { fontFamily: fontMono, fontSize: 10, color: color.pine, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  downloadTrack: { width: 84, height: 2, borderRadius: 1, backgroundColor: color.lineSoft, overflow: 'hidden' },
+  downloadFill: { height: '100%', backgroundColor: color.pine, borderRadius: 1 },
   trailing: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 },
   circleWrap: { borderRadius: 19 },
   circleBtn: {

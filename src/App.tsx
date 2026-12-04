@@ -328,6 +328,7 @@ function AppBody({ fixture }: { fixture: boolean }) {
             crossChat={crossChat}
             onRecallChange={setCrossChat}
             downloadStatus={downloadStatus}
+            downloadFraction={downloadStatus ? Math.max(0, Math.min(1, download?.progress.fraction ?? 0)) : undefined}
             onSelectModel={selectModel}
             onDeleteModel={removeModel}
             downloadDetails={download && (
