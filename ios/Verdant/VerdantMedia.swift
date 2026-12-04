@@ -827,14 +827,20 @@ private final class VerdantMaterialView: UIView {
   @objc var cornerRadius: CGFloat = 0 {
     didSet {
       layer.cornerRadius = cornerRadius
+      layer.cornerCurve = .continuous
       effectView?.layer.cornerRadius = cornerRadius
+      effectView?.layer.cornerCurve = .continuous
     }
   }
   @objc var fallbackColor: UIColor = .clear { didSet { refresh() } }
+  @objc var glassTint: UIColor? { didSet { refresh() } }
+  @objc var interactive: Bool = false { didSet { refresh() } }
+  @objc var grouped: Bool = false { didSet { refresh() } }
 
   override init(frame: CGRect) {
     super.init(frame: frame)
     clipsToBounds = true
+    layer.cornerCurve = .continuous
     isUserInteractionEnabled = false
     NotificationCenter.default.addObserver(
       self,
@@ -866,23 +872,42 @@ private final class VerdantMaterialView: UIView {
     let effect: UIVisualEffect
     #if compiler(>=6.2)
     if material == "glass", #available(iOS 26.0, *) {
-      effect = UIGlassEffect(style: .regular)
+      if grouped {
+        let container = UIGlassContainerEffect()
+        container.spacing = 10
+        effect = container
+      } else {
+        let glass = UIGlassEffect(style: .regular)
+        glass.isInteractive = interactive
+        if let tint = glassTint {
+          glass.tintColor = tint.withAlphaComponent(isDark ? 0.18 : 0.12)
+        }
+        effect = glass
+      }
+    } else if material == "glass" {
+      effect = UIBlurEffect(style: isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight)
     } else {
       effect = UIBlurEffect(style: isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
     }
     #else
-    effect = UIBlurEffect(style: isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
+    if material == "glass" {
+      effect = UIBlurEffect(style: isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight)
+    } else {
+      effect = UIBlurEffect(style: isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
+    }
     #endif
 
     if let existing = effectView {
       existing.effect = effect
       existing.layer.cornerRadius = cornerRadius
+      existing.layer.cornerCurve = .continuous
     } else {
       let blur = UIVisualEffectView(effect: effect)
       blur.frame = bounds
       blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       blur.clipsToBounds = true
       blur.layer.cornerRadius = cornerRadius
+      blur.layer.cornerCurve = .continuous
       blur.isUserInteractionEnabled = false
       insertSubview(blur, at: 0)
       effectView = blur

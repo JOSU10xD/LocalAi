@@ -320,7 +320,7 @@ export function ChatInput({
               transform: [{ translateY: menuAnim.translateY }, { scale: menuAnim.scale }],
             },
           ]}>
-          <FolioSurface borderRadius={radius.lg} tone="card" style={styles.menuCard}>
+          <FolioSurface borderRadius={radius.lg} tone="card" interactive style={styles.menuCard}>
             <View style={styles.menuList}>
               {menuEntries.map((entry, idx) => (
                 <MenuActionRow
@@ -349,7 +349,7 @@ export function ChatInput({
               onPressOut={plusPress.onPressOut}
               onPress={() => { tactile('selection'); setTrayOpen(v => !v); }}
               style={({ pressed }) => [styles.plusWrap, pressed && styles.pressedFade]}>
-              <FolioSurface borderRadius={22} tone="card" style={[styles.plusBtn, (trayOpen || attachment?.active) && styles.plusBtnActive]}>
+              <FolioSurface borderRadius={22} tone="card" interactive grouped style={[styles.plusBtn, (trayOpen || attachment?.active) && styles.plusBtnActive]}>
                 <Animated.View style={{ transform: [{ rotate: plusRotation }] }}>
                   <FolioIcon
                     name="plus"
@@ -363,7 +363,7 @@ export function ChatInput({
           </Animated.View>
         )}
 
-        <FolioSurface borderRadius={radius.xl} tone="card" style={styles.pill}>
+        <FolioSurface borderRadius={radius.xl} tone="card" interactive grouped style={styles.pill}>
           <View style={styles.pillRow}>
             <TextInput
               value={value}

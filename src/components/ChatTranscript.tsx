@@ -127,7 +127,7 @@ export const ChatTranscript = memo(function ChatTranscript({ orchestrator, ready
 
 const makeStyles = (palette: Palette) => StyleSheet.create({
   list: { flex: 1 },
-  content: { paddingTop: 10, paddingBottom: 14 },
+  content: { paddingTop: 10, paddingBottom: 92 },
   waking: { paddingTop: 30 },
   earlier: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   earlierText: { color: palette.pine, fontWeight: '600', fontSize: 14 },

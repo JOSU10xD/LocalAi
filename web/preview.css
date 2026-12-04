@@ -60,6 +60,17 @@ body > div [aria-modal="true"] {
   cursor: pointer;
 }
 
+/* Interactive Liquid Glass approximation hover/press catchlight on Web */
+.verdant-glass-interactive {
+  transition: box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.verdant-glass-interactive:hover {
+  filter: brightness(1.04);
+}
+.verdant-glass-interactive:active {
+  transform: scale(0.985);
+}
+
 /* Signature radial-wave theme reveal (View Transitions API) */
 ::view-transition-old(root),
 ::view-transition-new(root) {
