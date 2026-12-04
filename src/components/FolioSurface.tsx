@@ -13,7 +13,9 @@ interface NativeGlassProps extends ViewProps {
   grouped?: boolean;
 }
 
-const hasNativeGlass = Platform.OS === 'ios' && !!UIManager.getViewManagerConfig?.('VerdantGlassView');
+const hasNativeGlass =
+  (Platform.OS === 'ios' || Platform.OS === 'android') &&
+  !!UIManager.getViewManagerConfig?.('VerdantGlassView');
 const NativeGlass = hasNativeGlass ? requireNativeComponent<NativeGlassProps>('VerdantGlassView') : null;
 
 export function rgba(hex: string, alpha: number): string {
@@ -30,14 +32,14 @@ export type SurfaceTone = 'card' | 'paper' | 'content';
 export function resolveSurfaceOpacity(effective: MaterialMode, dark: boolean, tone: SurfaceTone): number {
   if (effective === 'solid') return 1;
   if (tone === 'content') return dark ? 0.94 : 0.96;
-  if (effective === 'frosted') return dark ? 0.72 : 0.76;
-  return dark ? 0.44 : 0.48;
+  if (effective === 'frosted') return dark ? 0.74 : 0.78;
+  return dark ? 0.36 : 0.42;
 }
 
 /**
- * Adaptive material container supporting Solid, Frosted, and Liquid Glass
- * while avoiding stacked blurs, respecting Reduce Transparency, and keeping
- * content surfaces readable.
+ * Adaptive material container supporting Solid, Frosted, and Liquid Glass.
+ * Separates backdrop/material rendering from sharp, opaque foreground content
+ * and preserves optical edge highlights without being overwritten by caller borderColor.
  */
 export function FolioSurface({
   children,
@@ -59,33 +61,36 @@ export function FolioSurface({
   const effective: MaterialMode = reduceTransparency ? 'solid' : material;
   const alpha = resolveSurfaceOpacity(effective, dark, tone);
 
-  const webGlassStyle: ViewStyle | undefined = Platform.OS === 'web'
+  const webMaterialStyle: ViewStyle | undefined = Platform.OS === 'web'
     ? effective === 'solid'
       ? ({
         backgroundColor: baseHex,
         borderColor: palette.line,
         boxShadow: dark
-          ? '0 2px 10px rgba(0,0,0,0.28)'
-          : '0 2px 8px rgba(18,28,20,0.06)',
+          ? '0 2px 10px rgba(0,0,0,0.32)'
+          : '0 2px 8px rgba(18,28,20,0.07)',
       } as unknown as ViewStyle)
       : effective === 'frosted'
         ? ({
           backgroundColor: rgba(baseHex, alpha),
-          backdropFilter: 'blur(14px) saturate(125%)',
-          WebkitBackdropFilter: 'blur(14px) saturate(125%)',
-          borderColor: rgba(palette.line, 0.85),
+          backdropFilter: 'blur(14px) saturate(118%)',
+          WebkitBackdropFilter: 'blur(14px) saturate(118%)',
+          borderColor: rgba(palette.line, 0.9),
           boxShadow: dark
-            ? 'inset 0 1px 0 rgba(255,255,255,0.06), 0 6px 18px rgba(0,0,0,0.24)'
+            ? 'inset 0 1px 0 rgba(255,255,255,0.06), 0 6px 18px rgba(0,0,0,0.26)'
             : 'inset 0 1px 0 rgba(255,255,255,0.55), 0 6px 18px rgba(18,28,20,0.08)',
         } as unknown as ViewStyle)
         : ({
           backgroundColor: rgba(baseHex, alpha),
-          backdropFilter: 'blur(24px) saturate(190%) brightness(1.06)',
-          WebkitBackdropFilter: 'blur(24px) saturate(190%) brightness(1.06)',
-          borderColor: dark ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.72)',
+          backgroundImage: dark
+            ? `linear-gradient(155deg, ${rgba('#FFFFFF', 0.14)} 0%, ${rgba(baseHex, 0.08)} 48%, ${rgba(palette.pine, 0.10)} 100%)`
+            : `linear-gradient(155deg, ${rgba('#FFFFFF', 0.72)} 0%, ${rgba(baseHex, 0.08)} 52%, ${rgba(palette.pine, 0.08)} 100%)`,
+          backdropFilter: 'blur(26px) saturate(210%) brightness(1.08)',
+          WebkitBackdropFilter: 'blur(26px) saturate(210%) brightness(1.08)',
+          borderColor: dark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.86)',
           boxShadow: dark
-            ? `inset 0 1px 0 rgba(255,255,255,0.24), inset 0 -1px 0 rgba(255,255,255,0.06), 0 10px 28px rgba(0,0,0,0.36), 0 0 0 0.5px ${rgba(palette.pine, 0.14)}`
-            : `inset 0 1px 0 rgba(255,255,255,0.92), inset 0 -1px 0 rgba(255,255,255,0.28), 0 10px 26px rgba(18,28,20,0.12), 0 0 0 0.5px ${rgba(palette.pine, 0.10)}`,
+            ? `inset 0 1.5px 0 rgba(255,255,255,0.34), inset 0 -1px 0 rgba(255,255,255,0.08), 0 12px 32px rgba(0,0,0,0.42), 0 0 0 0.5px ${rgba(palette.pine, 0.22)}`
+            : `inset 0 1.5px 0 rgba(255,255,255,0.96), inset 0 -1px 0 rgba(255,255,255,0.38), 0 12px 28px rgba(18,28,20,0.14), 0 0 0 0.5px ${rgba(palette.pine, 0.14)}`,
         } as unknown as ViewStyle)
     : undefined;
 
@@ -93,12 +98,14 @@ export function FolioSurface({
     ? baseHex
     : rgba(baseHex, alpha);
 
-  const nativeGlassBorder = effective === 'glass'
+  const glassBorderOverride: ViewStyle | undefined = effective === 'glass'
     ? {
-      borderTopColor: dark ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.76)',
-      borderColor: dark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.48)',
+      borderColor: dark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.86)',
+      borderTopColor: dark ? 'rgba(255,255,255,0.38)' : 'rgba(255,255,255,0.96)',
     }
-    : undefined;
+    : effective === 'frosted'
+      ? { borderColor: rgba(palette.line, 0.9) }
+      : undefined;
 
   return (
     <View
@@ -114,9 +121,9 @@ export function FolioSurface({
               ? 'transparent'
               : nativeFallbackColor,
         },
-        nativeGlassBorder,
-        webGlassStyle,
         style,
+        webMaterialStyle,
+        glassBorderOverride,
       ]}>
       {NativeGlass && effective !== 'solid' && (
         <NativeGlass
@@ -131,15 +138,6 @@ export function FolioSurface({
           grouped={grouped}
         />
       )}
-      {effective === 'glass' && Platform.OS !== 'web' && (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.specularRim,
-            { backgroundColor: dark ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.72)' },
-          ]}
-        />
-      )}
       {children}
     </View>
   );
@@ -147,12 +145,4 @@ export function FolioSurface({
 
 const styles = StyleSheet.create({
   clip: { overflow: 'hidden' },
-  specularRim: {
-    position: 'absolute',
-    top: 0,
-    left: 12,
-    right: 12,
-    height: StyleSheet.hairlineWidth,
-    zIndex: 1,
-  },
 });

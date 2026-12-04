@@ -872,18 +872,12 @@ private final class VerdantMaterialView: UIView {
     let effect: UIVisualEffect
     #if compiler(>=6.2)
     if material == "glass", #available(iOS 26.0, *) {
-      if grouped {
-        let container = UIGlassContainerEffect()
-        container.spacing = 10
-        effect = container
-      } else {
-        let glass = UIGlassEffect(style: .regular)
-        glass.isInteractive = interactive
-        if let tint = glassTint {
-          glass.tintColor = tint.withAlphaComponent(isDark ? 0.18 : 0.12)
-        }
-        effect = glass
+      let glass = UIGlassEffect(style: .regular)
+      glass.isInteractive = interactive
+      if let tint = glassTint {
+        glass.tintColor = tint.withAlphaComponent(isDark ? 0.16 : 0.10)
       }
+      effect = glass
     } else if material == "glass" {
       effect = UIBlurEffect(style: isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight)
     } else {

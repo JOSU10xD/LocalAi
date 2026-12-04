@@ -22,8 +22,8 @@ export const palette = {
   // Ink
   ink: '#151B16',
   inkSoft: '#2E3730',
-  muted: '#586259',
-  faint: '#677168',
+  muted: '#454F46',
+  faint: '#525C53',
 
   // Botanical & Luminous Sage
   pine: '#1E4631',
@@ -60,9 +60,9 @@ const night: Palette = {
 
   // Ink (warm crisp ivory & sage-gray)
   ink: '#F2EFE9',
-  inkSoft: '#D5DBD2',
-  muted: '#9CA69B',
-  faint: '#8D978C',
+  inkSoft: '#DCE2D9',
+  muted: '#A8B3A7',
+  faint: '#9AA498',
 
   // Restrained Luminous Sage
   pine: '#C5D9B2',

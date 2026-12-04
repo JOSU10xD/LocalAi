@@ -369,7 +369,7 @@ export function ChatInput({
               value={value}
               onChangeText={setValue}
               placeholder="Message Verdant…"
-              placeholderTextColor={palette.faint}
+              placeholderTextColor={palette.muted}
               accessibilityLabel={ios ? 'Message' : undefined}
               multiline
               numberOfLines={1}
