@@ -1,0 +1,198 @@
+{
+  "date": "2026-12-02",
+  "llamaCpp": "6c8dcaa7ae41fa9f4aa2b3b68ee82cb8b2a03632",
+  "desktopRelease": "b10256",
+  "modelPins": "model-evaluation.json",
+  "benchmark": "evaluate-models.mjs",
+  "environment": {
+    "platform": "Windows x64",
+    "processor": "AMD Ryzen 7 4800H",
+    "backend": "CPU",
+    "threads": 4,
+    "context": 4096,
+    "sampleCountPerFixture": 1,
+    "concurrentAssetTransfers": true
+  },
+  "interpretation": {
+    "latency": "Time to the first visible token received over localhost. The cold sample is the first prompt after a separate model load.",
+    "memory": "Peak working set of the llama-server process.",
+    "agenda": "The raw fixture requires plain JSON. The app parser also accepts fenced JSON and was checked against each recorded response.",
+    "scope": "Synthetic desktop compatibility and quality screen. Native adapter behavior, repeated iPhone 14 Pro performance, and thermal measurements are pending."
+  },
+  "report": [
+    {
+      "id": "minicpm-control",
+      "platform": "win32",
+      "context": 4096,
+      "thermal": null,
+      "samples": {
+        "shortCold": {
+          "answer": "golden",
+          "firstVisibleMs": 164,
+          "tokens": 2,
+          "tokensPerSecond": 40.99788860873665
+        },
+        "shortWarm": {
+          "answer": "golden",
+          "firstVisibleMs": 60,
+          "tokens": 2,
+          "tokensPerSecond": 27.92126204104426
+        },
+        "long": {
+          "answer": "The greenhouse was opened by Mira on Tuesday at 07:30.",
+          "firstVisibleMs": 2394,
+          "tokens": 15,
+          "tokensPerSecond": 23.597223707973345
+        },
+        "agenda": {
+          "answer": "```json\n{\n  \"title\": \"Garden Tour\",\n  \"date\": \"2026-12-17\",\n  \"time\": \"14:30\",\n  \"timezone\": \"Asia/Kolkata\"\n}\n```",
+          "firstVisibleMs": 269,
+          "tokens": 47,
+          "tokensPerSecond": 18.175356614031607
+        }
+      },
+      "loadMs": 1687,
+      "quality": {
+        "short": false,
+        "long": true,
+        "agenda": false
+      },
+      "peakProcessBytes": 1122549760,
+      "agendaAcceptedByAppParser": true
+    },
+    {
+      "id": "qwen35-08b",
+      "platform": "win32",
+      "context": 4096,
+      "thermal": null,
+      "samples": {
+        "shortCold": {
+          "answer": "Yellow",
+          "firstVisibleMs": 193,
+          "tokens": 2,
+          "tokensPerSecond": 30.19597185735423
+        },
+        "shortWarm": {
+          "answer": "Yellow",
+          "firstVisibleMs": 89,
+          "tokens": 2,
+          "tokensPerSecond": 32.89365481398638
+        },
+        "long": {
+          "answer": "Mira opens the greenhouse on Tuesday at 07:30.",
+          "firstVisibleMs": 2723,
+          "tokens": 16,
+          "tokensPerSecond": 17.4799390387126
+        },
+        "agenda": {
+          "answer": "{\n  \"title\": \"Garden Tour\",\n  \"date\": \"2026-12-17\",\n  \"time\": \"14:30\",\n  \"timezone\": \"Asia/Kolkata\"\n}",
+          "firstVisibleMs": 375,
+          "tokens": 53,
+          "tokensPerSecond": 16.14471513411689
+        },
+        "vision": {
+          "answer": "red",
+          "firstVisibleMs": 957,
+          "tokens": 2,
+          "tokensPerSecond": 34.5458942204719
+        }
+      },
+      "loadMs": 2562,
+      "quality": {
+        "short": true,
+        "long": true,
+        "agenda": true,
+        "vision": true
+      },
+      "peakProcessBytes": 1375977472,
+      "agendaAcceptedByAppParser": true
+    },
+    {
+      "id": "qwen35-2b",
+      "platform": "win32",
+      "context": 4096,
+      "thermal": null,
+      "samples": {
+        "shortCold": {
+          "answer": "Yellow",
+          "firstVisibleMs": 424,
+          "tokens": 2,
+          "tokensPerSecond": 17.32261640798226
+        },
+        "shortWarm": {
+          "answer": "Yellow",
+          "firstVisibleMs": 152,
+          "tokens": 2,
+          "tokensPerSecond": 18.307474026271226
+        },
+        "long": {
+          "answer": "Mira opens the greenhouse on Tuesday at 07:30.",
+          "firstVisibleMs": 6080,
+          "tokens": 16,
+          "tokensPerSecond": 8.921676048366637
+        },
+        "agenda": {
+          "answer": "{\n  \"title\": \"Garden tour\",\n  \"date\": \"2026-12-17\",\n  \"time\": \"14:30\",\n  \"timezone\": \"Asia/Kolkata\"\n}",
+          "firstVisibleMs": 829,
+          "tokens": 53,
+          "tokensPerSecond": 8.363560503416908
+        }
+      },
+      "loadMs": 3576,
+      "quality": {
+        "short": true,
+        "long": true,
+        "agenda": true
+      },
+      "peakProcessBytes": 2157252608,
+      "agendaAcceptedByAppParser": true
+    },
+    {
+      "id": "lfm25-vl-16b",
+      "platform": "win32",
+      "context": 4096,
+      "thermal": null,
+      "samples": {
+        "shortCold": {
+          "answer": "Yellow.",
+          "firstVisibleMs": 178,
+          "tokens": 4,
+          "tokensPerSecond": 25.8468059809509
+        },
+        "shortWarm": {
+          "answer": "Yellow.",
+          "firstVisibleMs": 58,
+          "tokens": 4,
+          "tokensPerSecond": 27.355290513185253
+        },
+        "long": {
+          "answer": "Mira opens the greenhouse on Tuesday at 07:30.",
+          "firstVisibleMs": 3035,
+          "tokens": 14,
+          "tokensPerSecond": 18.64238185723398
+        },
+        "agenda": {
+          "answer": "{\n  \"title\": \"Garden Tour\",\n  \"date\": \"2026-12-17\",\n  \"time\": \"14:30\",\n  \"timezone\": \"Asia/Kolkata\"\n}",
+          "firstVisibleMs": 367,
+          "tokens": 45,
+          "tokensPerSecond": 20.50527737488705
+        },
+        "vision": {
+          "answer": "Red",
+          "firstVisibleMs": 2099,
+          "tokens": 2,
+          "tokensPerSecond": 40.71909929352363
+        }
+      },
+      "loadMs": 1949,
+      "quality": {
+        "short": true,
+        "long": true,
+        "agenda": true,
+        "vision": true
+      },
+      "peakProcessBytes": 2013708288,
+      "agendaAcceptedByAppParser": true
+    }
+  ]
+}

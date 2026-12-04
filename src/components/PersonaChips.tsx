@@ -1,29 +1,36 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { PERSONAS, type PersonaMode } from '../agent/personas';
-import { palette } from '../theme';
+import { useThemedStyles, type Palette } from '../theme';
+import { FolioIcon } from './FolioIcon';
+import { useTactile } from './motion';
 
-const ORDER: PersonaMode[] = ['general', 'study', 'code', 'write'];
+const modes: PersonaMode[] = ['general', 'study', 'code', 'write'];
 
-export function PersonaChips({
-  active,
-  onPick,
-}: {
-  active: PersonaMode;
-  onPick: (m: PersonaMode) => void;
-}) {
+export function PersonaChips({ active, onPick }: { active: PersonaMode; onPick: (mode: PersonaMode) => void }) {
+  const { palette, styles } = useThemedStyles(makeStyles);
+  const tactile = useTactile();
   return (
-    <View style={styles.row}>
-      {ORDER.map(m => {
-        const p = PERSONAS[m];
-        const on = m === active;
+    <View style={styles.list}>
+      {modes.map(mode => {
+        const selected = mode === active;
         return (
           <Pressable
-            key={m}
-            onPress={() => onPick(m)}
-            style={[styles.chip, on && styles.chipOn]}>
-            <Text style={[styles.label, on && styles.labelOn]}>{p.label}</Text>
-            {on && <Text style={styles.tag}> · {p.tagline}</Text>}
+            key={mode}
+            onPress={() => {
+              if (!selected) tactile('selection');
+              onPick(mode);
+            }}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: selected }}
+            style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+            <View style={styles.description}>
+              <Text style={[styles.label, selected && styles.labelActive]}>{PERSONAS[mode].label}</Text>
+              <Text style={styles.detail}>{PERSONAS[mode].tagline}</Text>
+            </View>
+            <View style={styles.indicator} accessible={false}>
+              {selected && <FolioIcon name="check" size={16} color={palette.pine} weight="semibold" />}
+            </View>
           </Pressable>
         );
       })}
@@ -31,20 +38,21 @@ export function PersonaChips({
   );
 }
 
-const styles = StyleSheet.create({
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 16, paddingVertical: 10 },
-  chip: {
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: palette.line,
-    backgroundColor: palette.card,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+const makeStyles = (color: Palette) => StyleSheet.create({
+  list: { marginTop: 8 },
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 52,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: color.lineSoft,
+    paddingVertical: 10,
   },
-  chipOn: { backgroundColor: palette.pine, borderColor: palette.pine },
-  label: { fontSize: 12.5, fontWeight: '700', color: palette.inkSoft },
-  labelOn: { color: '#FFFDF6' },
-  tag: { fontSize: 11.5, color: '#E7EFE4' },
+  pressed: { backgroundColor: color.cardTint },
+  description: { flex: 1 },
+  label: { color: color.ink, fontSize: 16, fontWeight: '600' },
+  labelActive: { color: color.pine },
+  detail: { color: color.muted, fontSize: 13.5, marginTop: 2 },
+  indicator: { width: 28, alignItems: 'flex-end', justifyContent: 'center' },
 });

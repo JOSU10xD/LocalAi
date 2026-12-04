@@ -6,8 +6,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
-  Pressable,
+  Alert,
+  AppState,
+  Button,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -16,109 +17,192 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AgentOrchestrator } from './agent/orchestrator';
-import { DEFAULT_MODEL, MODELS, getModelById } from './models';
+import { AVAILABLE_MODELS, DEFAULT_MODEL, getModelById } from './models';
 import { llamaEngine } from './services/llama';
 import {
   cancelDownload,
+  deleteModel,
   downloadModel,
   modelExists,
+  partialDownloadBytes,
+  pauseDownload,
   type DownloadProgress,
 } from './services/downloader';
-import { loadModelId, saveModelId } from './services/storage';
-import { palette } from './theme';
+import { restoreStorage, saveModelId, type AgendaServices, type SessionAccess } from './services/storage';
+import { backgroundDownloadStatus } from './services/backgroundDownloads';
+import { AppearanceProvider, fontDisplay, useAppearance, useThemedStyles, type Palette } from './theme';
 import { SetupScreen } from './screens/SetupScreen';
-import { ChatScreen, ModelRow } from './screens/ChatScreen';
+import { ChatScreen } from './screens/ChatScreen';
+import type { DocumentLibrary } from './services/documents';
+import type { MemoryStore } from './services/memoryStore';
+import { ModelRow, ModelSheet } from './components/ModelSheet';
+import { AtmosphericBackground } from './components/AtmosphericBackground';
+import { VerdantMark } from './components/VerdantMark';
 
-type Boot = 'checking' | 'setup' | 'chat';
-type Phase = 'idle' | 'downloading' | 'verifying' | 'loading' | 'error';
+type Boot = 'checking' | 'setup' | 'chat' | 'storageError';
+type Phase = 'idle' | 'downloading' | 'paused' | 'verifying' | 'loading' | 'error';
 
-const MIN_VALID_BYTES = 50 * 1024 * 1024;
+export default function App({ debugFixture }: { debugFixture?: boolean }) {
+  return <AppearanceProvider><AppBody fixture={__DEV__ && debugFixture === true} /></AppearanceProvider>;
+}
 
-export default function App() {
+function AppBody({ fixture }: { fixture: boolean }) {
+  const { palette, styles } = useThemedStyles(makeStyles);
+  const { apply, dark } = useAppearance();
   const orchestrator = useMemo(() => new AgentOrchestrator(), []);
   const [boot, setBoot] = useState<Boot>('checking');
+  const [bootAttempt, setBootAttempt] = useState(0);
   const [modelId, setModelId] = useState<string>(DEFAULT_MODEL.id);
   const [modelPath, setModelPath] = useState<string>('');
+  const [sessions, setSessions] = useState<SessionAccess>();
+  const [agenda, setAgenda] = useState<AgendaServices>();
+  const [documents, setDocuments] = useState<DocumentLibrary>();
+  const [memory, setMemory] = useState<MemoryStore>();
+  const [crossChat, setCrossChat] = useState(false);
+  const [initialSection, setInitialSection] = useState<'Today' | 'Chat' | 'Library'>('Today');
   const [phase, setPhase] = useState<Phase>('idle');
   const [progress, setProgress] = useState<DownloadProgress>({ fraction: 0, bytesWritten: 0, contentLength: 0 });
   const [speed, setSpeed] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [reattachDownload, setReattachDownload] = useState(false);
+  const modelOperation = useRef(false);
   const lastTick = useRef({ t: 0, bytes: 0 });
 
-  const checkStored = useCallback(async () => {
-    setBoot('checking');
-    const savedId = (await loadModelId()) ?? DEFAULT_MODEL.id;
-    const info = getModelById(savedId);
-    setModelId(info.id);
-    try {
-      const st = await modelExists(info.fileName);
-      if (st.exists && st.size > MIN_VALID_BYTES) {
-        setModelPath(st.path);
-        setBoot('chat');
-        return;
-      }
-    } catch {
-      /* fall through to setup */
+  const showModel = useCallback(async (id: string, showSetup = true) => {
+    const info = getModelById(id);
+    const stored = await modelExists(info);
+    const transfer = stored.exists ? undefined : await backgroundDownloadStatus(info).catch(() => undefined);
+    let bytes = 0;
+    if (!stored.exists) {
+      bytes = transfer && transfer.phase !== 'installed' ? transfer.bytes : await partialDownloadBytes(info).catch(() => 0);
     }
-    setProgress({ fraction: 0, bytesWritten: 0, contentLength: info.sizeBytes });
-    setPhase('idle');
-    setBoot('setup');
+    setModelId(info.id);
+    setModelPath(stored.exists ? stored.path : '');
+    setProgress({ fraction: bytes / info.sizeBytes, bytesWritten: bytes, contentLength: info.sizeBytes });
+    setSpeed(0);
+    const running = transfer?.phase === 'running';
+    const failed = transfer?.phase === 'failed' || transfer?.phase === 'interrupted';
+    setPhase(running ? 'downloading' : failed ? 'error' : bytes || transfer?.phase === 'paused' ? 'paused' : 'idle');
+    setError(failed ? transfer.message ?? 'The download was interrupted. Tap Retry.' : null);
+    setReattachDownload(running);
+    setBoot(stored.exists || (!showSetup && !running) ? 'chat' : 'setup');
   }, []);
 
   useEffect(() => {
-    checkStored();
-  }, [checkStored]);
+    let active = true;
+    async function restore() {
+      const saved = await restoreStorage(fixture);
+      if (!active) return;
+      orchestrator.restore(saved.session.messages, saved.session.persistence, saved.session.hasEarlier);
+      orchestrator.setMode(saved.persona);
+      orchestrator.setCrossChatRecall(saved.crossChatRecall);
+      setCrossChat(saved.crossChatRecall);
+      setSessions(saved.sessions);
+      setAgenda({ commands: saved.commands, reminders: saved.reminders });
+      setDocuments(saved.documents);
+      setMemory(saved.memory);
+      setInitialSection(saved.lastSection);
+      apply(saved.appearance);
+      if (saved.migrationNeedsAttention) {
+        Alert.alert('Chat import needs attention', 'Legacy data is still on this device. Verdant will try the import again on restart.');
+      }
+      if (fixture) setBoot('chat');
+      else await showModel(saved.modelId ?? DEFAULT_MODEL.id, false);
+    }
+    restore().catch(() => {
+      if (active) setBoot('storageError');
+    });
+    return () => {
+      active = false;
+    };
+  }, [apply, bootAttempt, fixture, orchestrator, showModel]);
 
-  const startDownload = useCallback(async () => {
+  useEffect(() => {
+    if (!agenda) return;
+    let previous = AppState.currentState;
+    const saveUse = () => {
+      try {
+        agenda.reminders.recordForegroundUse().catch(() => {});
+      } catch {
+        // Agenda remains usable if the reminder service cannot record this visit.
+      }
+    };
+    if (previous === 'active' || previous === null) saveUse();
+    const subscription = AppState.addEventListener('change', next => {
+      if (next !== previous && (next === 'active' || previous === 'active')) saveUse();
+      previous = next;
+    });
+    return () => subscription.remove();
+  }, [agenda]);
+
+  const startDownload = useCallback(async (attach = false) => {
+    if (modelOperation.current) return;
+    modelOperation.current = true;
     const info = getModelById(modelId);
     setError(null);
     setPhase('downloading');
-    setProgress({ fraction: 0, bytesWritten: 0, contentLength: info.sizeBytes });
+    setSpeed(0);
+    if (!attach) setProgress({ fraction: 0, bytesWritten: 0, contentLength: info.sizeBytes });
     lastTick.current = { t: Date.now(), bytes: 0 };
     try {
-      const dest = await downloadModel({
-        url: info.url,
-        fileName: info.fileName,
-        expectedBytes: info.sizeBytes,
-        onProgress: p => {
-          setProgress(p);
-          const now = Date.now();
-          const dt = (now - lastTick.current.t) / 1000;
-          if (dt >= 0.5) {
-            setSpeed(Math.max(0, Math.round((p.bytesWritten - lastTick.current.bytes) / dt)));
-            lastTick.current = { t: now, bytes: p.bytesWritten };
-          }
-        },
-      });
+      const dest = await downloadModel(info, p => {
+        setProgress(p);
+        const now = Date.now();
+        const dt = (now - lastTick.current.t) / 1000;
+        if (dt >= 0.5) {
+          setSpeed(Math.max(0, Math.round((p.bytesWritten - lastTick.current.bytes) / dt)));
+          lastTick.current = { t: now, bytes: p.bytesWritten };
+        }
+      }, () => setPhase('verifying'), attach);
       setPhase('loading');
-      // Small beat so the UI can paint "Loading…" before the heavy mmap.
-      await new Promise<void>(resolve => {
-        setTimeout(() => resolve(), 350);
-      });
-      orchestrator.attachEngine(llamaEngine as any);
-      await llamaEngine.load({ modelPath: dest });
       await saveModelId(info.id);
       setModelPath(dest);
       setPhase('idle');
       setBoot('chat');
-    } catch (e: any) {
-      const msg = String(e?.message ?? e);
-      if (/cancel/i.test(msg)) {
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (/^Download paused/i.test(message)) {
+        const bytes = await partialDownloadBytes(info).catch(() => 0);
+        setProgress({ fraction: bytes / info.sizeBytes, bytesWritten: bytes, contentLength: info.sizeBytes });
+        setPhase('paused');
+        setSpeed(0);
+      } else if (/cancel/i.test(message)) {
         setPhase('idle');
-        setError(null);
+        setProgress({ fraction: 0, bytesWritten: 0, contentLength: info.sizeBytes });
+        setSpeed(0);
       } else {
         setPhase('error');
-        setError(msg.slice(0, 220));
+        setError(message.slice(0, 220));
       }
+    } finally {
+      modelOperation.current = false;
     }
-  }, [modelId, orchestrator]);
+  }, [modelId]);
 
-  const cancel = useCallback(() => {
-    cancelDownload();
-    setPhase('idle');
-    setError(null);
-  }, []);
+  useEffect(() => {
+    if (boot !== 'setup' || !reattachDownload) return;
+    setReattachDownload(false);
+    startDownload(true);
+  }, [boot, reattachDownload, startDownload]);
+
+  const cancel = useCallback(async () => {
+    if (modelOperation.current) {
+      await cancelDownload();
+      return;
+    }
+    modelOperation.current = true;
+    try {
+      const info = getModelById(modelId);
+      await cancelDownload(info);
+      setProgress({ fraction: 0, bytesWritten: 0, contentLength: info.sizeBytes });
+      setPhase('idle');
+      setError(null);
+    } catch {
+      setPhase('error');
+      setError('Could not remove the partial download.');
+    } finally { modelOperation.current = false; }
+  }, [modelId]);
 
   const needModel = useCallback(() => {
     setPhase('idle');
@@ -126,44 +210,55 @@ export default function App() {
     setBoot('setup');
   }, []);
 
-  const switchModel = useCallback(
-    async (id: string) => {
-      const info = getModelById(id);
-      setModelId(id);
+  const switchModel = useCallback(async (id: string) => {
+    if (id === modelId || modelOperation.current) return;
+    modelOperation.current = true;
+    setBoot('checking');
+    try {
+      await orchestrator.stop();
+      await llamaEngine.release();
+      await showModel(id);
       await saveModelId(id);
-      await llamaEngine.release().catch(() => {});
-      try {
-        const st = await modelExists(info.fileName);
-        if (st.exists && st.size > MIN_VALID_BYTES) {
-          setModelPath(st.path);
-          setBoot('chat');
-        } else {
-          setProgress({ fraction: 0, bytesWritten: 0, contentLength: info.sizeBytes });
-          setPhase('idle');
-          setError(null);
-          setBoot('setup');
-        }
-      } catch {
-        setBoot('setup');
-      }
-    },
-    [],
-  );
+    } catch (e) {
+      await showModel(modelId);
+      Alert.alert('Could not switch models', String(e));
+    } finally {
+      modelOperation.current = false;
+    }
+  }, [modelId, orchestrator, showModel]);
+
+  const removeModel = useCallback(async () => {
+    if (modelOperation.current) return;
+    modelOperation.current = true;
+    setBoot('checking');
+    try {
+      await orchestrator.stop();
+      await llamaEngine.release();
+      const selected = getModelById(modelId);
+      await deleteModel(selected.fileName);
+      if (selected.projector) await deleteModel(selected.projector.fileName);
+      await showModel(modelId);
+    } catch (e) {
+      await showModel(modelId);
+      Alert.alert('Could not delete the model', String(e));
+    } finally {
+      modelOperation.current = false;
+    }
+  }, [modelId, orchestrator, showModel]);
 
   const model = getModelById(modelId);
 
   return (
     <SafeAreaProvider>
-      <StatusBar barStyle="dark-content" backgroundColor={palette.paper} />
+      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} backgroundColor={palette.paper} />
       <View style={styles.root}>
+        {boot !== 'chat' && <AtmosphericBackground />}
         {boot === 'checking' && (
           <View style={styles.checking}>
-            <View style={styles.mark}>
-              <View style={styles.sprout} />
-            </View>
-            <Text style={styles.checkingTitle}>Verdant</Text>
-            <ActivityIndicator color={palette.pine} style={{ marginTop: 14 }} />
-            <Text style={styles.checkingSub}>Checking for your offline brain…</Text>
+            <VerdantMark size={40} badge />
+            <Text style={styles.checkingTitle}>verdant.</Text>
+            <ActivityIndicator color={palette.pine} style={styles.checkingSpinner} />
+            <Text style={styles.checkingSub}>Opening workspace…</Text>
           </View>
         )}
 
@@ -176,66 +271,75 @@ export default function App() {
                 progress={progress}
                 speed={speed}
                 error={error}
-                onDownload={startDownload}
+                onDownload={() => { startDownload(); }}
                 onCancel={cancel}
-                onRetry={startDownload}
+                onPause={pauseDownload}
+                onRetry={() => { startDownload(); }}
                 onPickModel={() => setPickerOpen(true)}
+                onLocalTools={() => setBoot('chat')}
               />
             </ScrollView>
           </SafeAreaView>
         )}
 
-        {boot === 'chat' && !!modelPath && (
+        {boot === 'storageError' && (
+          <SafeAreaView style={styles.checking}>
+            <Text style={styles.checkingTitle}>Could not open local storage</Text>
+            <Button title="Retry" onPress={() => {
+              setBoot('checking');
+              setBootAttempt(attempt => attempt + 1);
+            }} />
+          </SafeAreaView>
+        )}
+
+        {boot === 'chat' && sessions && agenda && documents && memory && (
           <ChatScreen
             modelId={modelId}
             modelPath={modelPath}
+            fixture={fixture}
+            initialSection={initialSection}
             orchestrator={orchestrator}
+            sessions={sessions}
+            agenda={agenda}
+            documents={documents}
+            memory={memory}
+            crossChat={crossChat}
+            onRecallChange={setCrossChat}
             onNeedModel={needModel}
             onSwitchModel={switchModel}
+            onDeleteModel={removeModel}
           />
         )}
 
-        <Modal visible={pickerOpen} transparent animationType="slide" onRequestClose={() => setPickerOpen(false)}>
-          <Pressable style={styles.scrim} onPress={() => setPickerOpen(false)}>
-            <Pressable style={styles.sheet} onPress={() => {}}>
-              <Text style={styles.sheetTitle}>Pick your brain</Text>
-              <Text style={styles.sheetSub}>Bigger = smarter. Smaller = faster on old phones.</Text>
-              {MODELS.map(m => (
-                <ModelRow
-                  key={m.id}
-                  name={`${m.label} · ${m.sizeLabel}`}
-                  meta={m.description}
-                  active={m.id === modelId}
-                  onPress={() => {
-                    setPickerOpen(false);
-                    switchModel(m.id);
-                  }}
-                />
-              ))}
-              <Pressable style={styles.doneBtn} onPress={() => setPickerOpen(false)}>
-                <Text style={styles.doneText}>Done</Text>
-              </Pressable>
-            </Pressable>
-          </Pressable>
-        </Modal>
+        <ModelSheet
+          open={pickerOpen}
+          onClose={() => setPickerOpen(false)}
+          title="On-device models"
+          description="Larger models handle complex reasoning; smaller models respond faster on older phones.">
+          {AVAILABLE_MODELS.map(m => (
+            <ModelRow
+              key={m.id}
+              name={m.label + ' · ' + m.sizeLabel}
+              meta={m.description}
+              active={m.id === modelId}
+              onPress={() => {
+                setPickerOpen(false);
+                switchModel(m.id);
+              }}
+            />
+          ))}
+        </ModelSheet>
       </View>
     </SafeAreaProvider>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (palette: Palette) => StyleSheet.create({
   root: { flex: 1, backgroundColor: palette.paper },
   flex: { flex: 1 },
   scroll: { flexGrow: 1, paddingBottom: 24 },
-  checking: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  mark: { width: 64, height: 64, borderRadius: 32, backgroundColor: palette.pine, alignItems: 'center', justifyContent: 'center' },
-  sprout: { width: 20, height: 30, borderRadius: 12, backgroundColor: palette.lime, transform: [{ rotate: '24deg' }] },
-  checkingTitle: { fontFamily: 'Georgia', fontSize: 32, fontWeight: '700', color: palette.pineDeep, marginTop: 14 },
-  checkingSub: { marginTop: 8, fontSize: 13, color: palette.muted },
-  scrim: { flex: 1, backgroundColor: 'rgba(26,46,40,0.35)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: palette.card, borderTopLeftRadius: 26, borderTopRightRadius: 26, padding: 20, paddingBottom: 30 },
-  sheetTitle: { fontFamily: 'Georgia', fontSize: 21, fontWeight: '700', color: palette.pineDeep },
-  sheetSub: { marginTop: 4, fontSize: 12.5, color: palette.muted, marginBottom: 8 },
-  doneBtn: { marginTop: 14, backgroundColor: palette.pine, borderRadius: 14, padding: 14, alignItems: 'center' },
-  doneText: { color: '#FFFDF6', fontWeight: '800' },
+  checking: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 10 },
+  checkingTitle: { fontSize: 30, fontFamily: fontDisplay, letterSpacing: -0.6, color: palette.ink, textAlign: 'center', marginTop: 6 },
+  checkingSpinner: { marginTop: 6 },
+  checkingSub: { marginTop: 2, fontSize: 13.5, color: palette.muted },
 });

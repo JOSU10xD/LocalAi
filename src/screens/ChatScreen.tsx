@@ -1,102 +1,288 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
-  FlatList,
+  AppState,
+  Keyboard,
   KeyboardAvoidingView,
-  Modal,
+  PanResponder,
   Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { AgentOrchestrator, type UIMessage } from '../agent/orchestrator';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AgentOrchestrator, type StreamCallbacks, type ToolCard } from '../agent/orchestrator';
+import { createDebugEngine, longDaybookChat, seedDaybook } from '../agent/debugFixture';
+import { routeIntent } from '../agent/intent';
 import { PERSONAS, type PersonaMode } from '../agent/personas';
-import { MODELS, getModelById } from '../models';
+import { AVAILABLE_MODELS, getModelById } from '../models';
 import { llamaEngine } from '../services/llama';
-import { deleteModel, modelExists } from '../services/downloader';
-import { clearChat, loadChat, loadPersona, saveChat, savePersona } from '../services/storage';
-import { palette } from '../theme';
+import { savePersona, saveSection, type AgendaServices, type SessionAccess } from '../services/storage';
+import { displayAgenda, fieldsFor, type AgendaItem } from '../services/agenda';
+import { proposeAgendaFields } from '../services/chatCommands';
+import { answerDocuments, type DocumentLibrary } from '../services/documents';
+import { useAppearance, useThemedStyles, type Palette, type WaveOrigin } from '../theme';
 import { ChatHeader } from '../components/ChatHeader';
 import { ChatInput } from '../components/ChatInput';
-import { EmptyState } from '../components/EmptyState';
-import { MessageBubble } from '../components/MessageBubble';
+import { ChatTranscript } from '../components/ChatTranscript';
+import { ModelRow, ModelSheet } from '../components/ModelSheet';
 import { PersonaChips } from '../components/PersonaChips';
-import { TypingDots } from '../components/TypingDots';
+import { SessionSheet } from '../components/SessionSheet';
+import { AgendaSheet, type ChatAgendaRequest } from '../components/AgendaSheet';
+import { DocumentSheet } from '../components/DocumentSheet';
+import { AppearanceSheet } from '../components/AppearanceSheet';
+import { MemorySheet } from '../components/MemorySheet';
+import { ToolCardView } from '../components/ToolCard';
+import { useVisionAttachment } from '../components/useVisionAttachment';
+import { mediaModule, removeVisionPhoto } from '../services/nativeDocuments';
+import type { MemoryStore } from '../services/memoryStore';
+import { DaybookAction, DaybookTabs, TodayPage, type DaybookSection } from '../components/Daybook';
+import { AtmosphericBackground } from '../components/AtmosphericBackground';
+import { SidebarDrawer } from '../components/SidebarDrawer';
 
 interface Props {
   modelId: string;
   modelPath: string;
+  fixture?: boolean;
+  initialSection?: DaybookSection;
   orchestrator: AgentOrchestrator;
+  sessions: SessionAccess;
+  agenda: AgendaServices;
+  documents: DocumentLibrary;
+  memory: MemoryStore;
+  crossChat: boolean;
+  onRecallChange: (enabled: boolean) => void;
   onNeedModel: () => void;
   onSwitchModel: (id: string) => void;
+  onDeleteModel: () => void;
 }
 
-export function ChatScreen({ modelId, modelPath, orchestrator, onNeedModel, onSwitchModel }: Props) {
-  const [messages, setMessages] = useState<UIMessage[]>([]);
-  const [persona, setPersona] = useState<PersonaMode>('general');
+export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Today', orchestrator, sessions, agenda, documents, memory, crossChat, onRecallChange,
+  onNeedModel, onSwitchModel, onDeleteModel }: Props) {
+  const { styles } = useThemedStyles(makeStyles);
+  const { preference, apply } = useAppearance();
+  const [persona, setPersona] = useState<PersonaMode>(() => orchestrator.getMode());
   const [engineReady, setEngineReady] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
+  const [memoryPaused, setMemoryPaused] = useState(false);
+  const [contextLimit, setContextLimit] = useState<number>();
+  const [memorySize, setMemorySize] = useState<number>();
+  const context = Math.min(getModelById(modelId).context, contextLimit ?? Infinity,
+    memorySize && memorySize < 4096 ? 2048 : Infinity);
   const [lastTps, setLastTps] = useState<number | null>(null);
-  const [modelsOpen, setModelsOpen] = useState(false);
+  const [section, setSection] = useState<DaybookSection>(initialSection);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [suggestion, setSuggestion] = useState<{ text: string }>();
+  const [settings, setSettings] = useState<'main' | 'models' | 'appearance'>();
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [agendaOpen, setAgendaOpen] = useState(false);
+  const [agendaRequest, setAgendaRequest] = useState<ChatAgendaRequest>();
+  const [editingEvent, setEditingEvent] = useState<AgendaItem>();
+  const [docsOpen, setDocsOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [citation, setCitation] = useState<string>();
+  const openCitation = useCallback((id: string) => { Keyboard.dismiss(); setCitation(id); setDocsOpen(true); }, []);
+  const [activeSession, setActiveSession] = useState(() => orchestrator.sessionId);
+  const [workspace, setWorkspace] = useState(() => orchestrator.sessionId ? sessions.workspaceFor(orchestrator.sessionId) : sessions.currentWorkspace());
+  const projector = __DEV__ && !fixture && Platform.OS === 'ios' ? getModelById(modelId).projector : undefined;
+  const vision = useVisionAttachment(projector, activeSession);
+  const [temporary, setTemporary] = useState(() => !orchestrator.sessionId);
+  const [temporaryKey, setTemporaryKey] = useState(0);
   // True for the whole generation (not just before the first token) so the
   // stop button stays visible until streaming actually finishes.
   const [busy, setBusy] = useState(false);
-  const listRef = useRef<FlatList>(null);
+  const ios = Platform.OS === 'ios';
+  const { bottom } = useSafeAreaInsets();
+  const [keyboardVisible, setKeyboardVisible] = useState(() => ios && Keyboard.isVisible());
+  const showSection = useCallback((next: DaybookSection) => {
+    Keyboard.dismiss();
+    setSection(next);
+    saveSection(next, fixture).catch(() => {});
+  }, [fixture]);
+  const invalidateRecall = useCallback(() => orchestrator.invalidateRecall(), [orchestrator]);
+  const openAgenda = useCallback((item?: AgendaItem) => {
+    Keyboard.dismiss();
+    setAgendaRequest(undefined);
+    setEditingEvent(item);
+    setAgendaOpen(true);
+  }, []);
+  const renderCard = useCallback((card: ToolCard) => (
+    <ToolCardView card={card} commands={agenda.commands} onEditEvent={openAgenda} />
+  ), [agenda.commands, openAgenda]);
+  const remember = useCallback((messageId: string) => {
+    const id = orchestrator.sessionId;
+    if (!id) return;
+    Alert.alert('Remember this message?', 'The message will appear in Memory.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remember', onPress: () => {
+        try {
+          Alert.alert(memory.remember(id, messageId) ? 'Saved to Memory' : 'Already in Memory');
+        } catch {
+          Alert.alert('Could not remember the message');
+        }
+      } },
+    ]);
+  }, [memory, orchestrator]);
 
-  // Subscribe to the orchestrator + restore history + attach engine.
+  useEffect(() => orchestrator.subscribe((messages, streaming) => {
+    if (streaming) return;
+    setActiveSession(orchestrator.sessionId);
+    const last = [...messages].reverse().find(m => m.role === 'assistant' && m.tokPerSec);
+    setLastTps(last?.tokPerSec ?? null);
+  }), [orchestrator]);
+
   useEffect(() => {
-    const unsub = orchestrator.subscribe(ms => {
-      setMessages(ms);
-      saveChat(ms);
-      const last = [...ms].reverse().find(m => m.role === 'assistant' && m.tokPerSec);
-      if (last?.tokPerSec) setLastTps(last.tokPerSec);
-    });
-    (async () => {
-      const [saved, savedPersona] = await Promise.all([loadChat(), loadPersona()]);
-      if (saved.length) orchestrator.restore(saved);
-      orchestrator.setMode(savedPersona);
-      setPersona(savedPersona);
-      try {
-        orchestrator.attachEngine(llamaEngine as any);
-        await llamaEngine.load({ modelPath });
-        setEngineReady(true);
-      } catch (e: any) {
-        setEngineError(String(e?.message ?? e));
+    let active = true;
+    const inspect = async () => {
+      let size = 0;
+      if (ios && !fixture && modelPath) {
+        try { size = await mediaModule().deviceMemoryMegabytes?.() ?? 0; }
+        catch { /* The current build may not support the memory hint. */ }
       }
-    })();
-    return unsub;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modelPath]);
+      if (active) setMemorySize(size);
+    };
+    inspect();
+    return () => { active = false; };
+  }, [fixture, ios, modelPath]);
 
   useEffect(() => {
-    if (messages.length) {
-      requestAnimationFrame(() =>
-        listRef.current?.scrollToEnd({ animated: true }),
-      );
+    if (!ios) return;
+    const show = Keyboard.addListener('keyboardWillShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardVisible(false));
+    return () => { show.remove(); hide.remove(); };
+  }, [ios]);
+
+  useEffect(() => {
+    if (__DEV__ && fixture) {
+      orchestrator.attachEngine(createDebugEngine());
+      setEngineReady(true);
+      return;
     }
-  }, [messages.length, messages[messages.length - 1]?.text?.length]);
+    let active = true;
+    setEngineReady(false);
+    setEngineError(null);
+    orchestrator.detachEngine();
+    if (!modelPath || memoryPaused || memorySize === undefined) return;
+    llamaEngine.load({ modelPath, nCtx: context }).then(() => {
+      if (!active) return;
+      orchestrator.attachEngine(llamaEngine, context);
+      setEngineReady(true);
+    }).catch(e => {
+      if (active) setEngineError(String(e?.message ?? e));
+    });
+    return () => { active = false; };
+  }, [context, fixture, modelPath, memoryPaused, memorySize, orchestrator]);
+
+  useEffect(() => {
+    if (!ios || fixture || !modelPath) return;
+    const subscription = AppState.addEventListener('memoryWarning', () => {
+      setMemoryPaused(true);
+      setContextLimit(previous => Math.max(2048, Math.floor((previous ?? context) / 2)));
+      setEngineReady(false);
+      orchestrator.stop();
+      llamaEngine.release().catch(() => {});
+    });
+    return () => subscription.remove();
+  }, [context, fixture, ios, modelPath, orchestrator]);
 
   const send = useCallback(
     (text: string) => {
-      if (!engineReady || busy) {
-        if (!engineReady) {
-          Alert.alert('Model still waking up', 'Give it a few seconds to load into memory.');
-        }
-        return;
+      const intent = vision.input ? { kind: 'chat' } as const : routeIntent(text);
+      if (busy || orchestrator.isGenerating) return false;
+      if (!engineReady && intent.kind === 'chat') {
+        Alert.alert('Model unavailable', modelPath ? 'The model must finish loading before you can ask this.'
+          : 'Download a model for general chat. Local tools work without one.',
+        modelPath ? undefined : [{ text: 'Cancel', style: 'cancel' }, { text: 'Choose model', onPress: () => setSettings('models') }]);
+        return false;
+      }
+      const command = intent.kind === 'command' ? intent.request : undefined;
+      const sessionId = orchestrator.sessionId;
+      let localReply: StreamCallbacks['localReply'];
+      if (command?.command === 'theme.accent' || command?.command === 'theme.undo') {
+        const origin = sessionId ? { kind: 'chat', sessionId } as const : { kind: 'manual' } as const;
+        localReply = () => {
+          const result = agenda.commands.execute(command, origin);
+          if (result.status === 'result') {
+            apply(result.value);
+            return command.command === 'theme.undo' ? 'Restored the previous appearance.' : 'Appearance updated. Say “undo accent” to revert it.';
+          }
+          return result.status === 'needs confirmation' ? 'Open Appearance to change this setting.' : result.message;
+        };
+      } else if (intent.kind === 'documents') {
+        localReply = (engine, cancelled) => answerDocuments(documents, intent.question, intent.weather, engine, context, cancelled);
+      } else if (command) {
+        const origin = sessionId ? { kind: 'chat', sessionId } as const : { kind: 'manual' } as const;
+        localReply = async (engine, cancelled, operationId) => {
+          if (command.command === 'agenda.create') {
+            if (origin.kind === 'manual') return 'Open a saved chat or Agenda to create an event.';
+            const fields = command.fields ?? (engine ? await proposeAgendaFields(text, engine, command.reminder)
+              : { ...fieldsFor(), date: '', title: '', reminder: command.reminder });
+            if (!cancelled()) {
+                setAgendaRequest({ origin, fields });
+              setEditingEvent(undefined);
+              setAgendaOpen(true);
+            }
+            return 'Review the agenda entry to confirm it.';
+          }
+          if (command.command === 'checklist.show') {
+            const result = agenda.commands.execute({ command: 'checklist.list' }, origin);
+            if (result.status !== 'result') return 'Could not open your checklists.';
+            const matches = result.value.filter(item => item.title.toLowerCase() === command.title.toLowerCase());
+            if (matches.length !== 1) return matches.length ? 'Multiple checklists share that title. Choose one in Agenda.'
+              : 'No checklist has that title. Open Agenda to see your checklists.';
+            return { text: 'Checklist', card: { kind: 'checklist', id: matches[0].id } };
+          }
+          if (command.command === 'note.create' || command.command === 'checklist.create' || command.command === 'chart.create') {
+            const result = agenda.commands.execute({ ...command, operationId }, origin);
+            if (result.status !== 'result') {
+              return result.status === 'needs confirmation' ? 'Review this action before saving.' : result.message;
+            }
+            if (command.command === 'note.create') return 'Note saved to Memory.';
+            return { text: command.command === 'chart.create' ? 'Chart' : 'Checklist created.',
+              card: { kind: command.command === 'chart.create' ? 'chart' : 'checklist', id: result.value } };
+          }
+          if (command.command === 'agenda.list') {
+            const result = agenda.commands.execute(command, origin);
+            if (result.status === 'result') {
+              return result.value.length ? result.value.map(item => `• ${item.title} · ${displayAgenda(item)}`).join('\n')
+                : command.range === 'today' ? 'Your agenda is clear today.' : 'You have no upcoming events.';
+            }
+            return result.status === 'needs confirmation' ? 'Open Agenda to review this request.' : result.message;
+          }
+          const result = agenda.commands.execute(command, origin);
+          if (result.status !== 'result') {
+            return result.status === 'needs confirmation' ? 'Enter a calculation.' : result.message;
+          }
+          return command.command === 'convert' ? `${result.value} ${command.to}` : String(result.value);
+        };
       }
       setBusy(true);
+      const photo = vision.input ? vision.take() : undefined;
       orchestrator
-        .send(text)
-        .catch(() => {})
-        .finally(() => setBusy(false));
+        .send(text, {
+          localReply,
+          ...(photo ? {
+            inputTokenReserve: 640,
+            complete: (params, onText) => llamaEngine.completeVision(params, photo, onText),
+          } : {}),
+          onStats: (tokensPerSec, tokens, firstVisibleMs) => {
+            if (__DEV__) console.info('Verdant inference', { firstVisibleMs, tokensPerSec, tokens });
+          },
+        })
+        .catch(() => Alert.alert('Could not save the message', 'Try again after reopening Verdant.'))
+        .finally(() => {
+          if (photo) removeVisionPhoto(photo.imagePath);
+          setBusy(false);
+        });
+      return true;
     },
-    [engineReady, busy, orchestrator],
+    [agenda, apply, documents, engineReady, busy, context, modelPath, orchestrator, vision],
   );
 
   const stop = useCallback(() => {
-    orchestrator.stop().finally(() => setBusy(false));
+    orchestrator.stop();
   }, [orchestrator]);
 
   const doClear = useCallback(() => {
@@ -106,175 +292,374 @@ export function ChatScreen({ modelId, modelPath, orchestrator, onNeedModel, onSw
         text: 'Clear',
         style: 'destructive',
         onPress: () => {
-          orchestrator.clear();
-          clearChat();
+          try {
+            orchestrator.clear();
+            if (temporary) setTemporaryKey(key => key + 1);
+          } catch {
+            Alert.alert('Could not clear the conversation', 'Try again after reopening Verdant.');
+          }
         },
       },
     ]);
-  }, [orchestrator]);
+  }, [orchestrator, temporary]);
 
   const pickPersona = useCallback(
     (m: PersonaMode) => {
       setPersona(m);
       orchestrator.setMode(m);
-      savePersona(m);
+      savePersona(m, fixture).catch(() => Alert.alert('Could not save the persona', 'This choice applies until you close Verdant.'));
     },
-    [orchestrator],
+    [fixture, orchestrator],
   );
 
+  const selectSession = (id?: string) => {
+    if (temporary || id !== activeSession) {
+      if (orchestrator.isGenerating) return;
+      try {
+        const session = sessions.activate(id, workspace);
+        setSuggestion(undefined);
+        orchestrator.restore(session.messages, session.persistence, session.hasEarlier);
+        setTemporary(false);
+      } catch {
+        Alert.alert('Could not open this chat');
+        return;
+      }
+    }
+    setSessionsOpen(false);
+  };
+
+  const chooseWorkspace = (next: string | null) => {
+    if (orchestrator.isGenerating) return;
+    try {
+      const session = sessions.openWorkspace(next);
+      setSuggestion(undefined);
+      orchestrator.restore(session.messages, session.persistence, session.hasEarlier);
+      setWorkspace(next);
+      setTemporary(false);
+      setSessionsOpen(false);
+    } catch { Alert.alert('Could not open the workspace'); }
+  };
+
+  const createWorkspace = (name: string) => {
+    if (orchestrator.isGenerating) return;
+    const created = sessions.createWorkspace(name);
+    setSuggestion(undefined);
+    orchestrator.restore(created.session.messages, created.session.persistence, created.session.hasEarlier);
+    setWorkspace(created.workspace);
+    setTemporary(false);
+    setSessionsOpen(false);
+  };
+
+  const startTemporary = () => {
+    if (orchestrator.isGenerating) return;
+    setSuggestion(undefined);
+    orchestrator.restore([]);
+    setTemporary(true);
+    setTemporaryKey(key => key + 1);
+    setSessionsOpen(false);
+  };
+
+  const deleteSavedSession = (id: string) => {
+    try {
+      if (id === activeSession) orchestrator.clear();
+      else {
+        sessions.delete(id);
+        if (crossChat) orchestrator.invalidateRecall();
+      }
+    } catch {
+      Alert.alert('Could not delete this chat');
+    }
+  };
+
   const removeModel = useCallback(() => {
+    const info = getModelById(modelId);
     Alert.alert(
       'Delete model file?',
-      'Frees ~700MB. You can re-download anytime on Wi-Fi.',
+      `This removes the ${info.sizeLabel} model${info.projector ? ' and its vision add-on' : ''} from this phone.`,
       [
         { text: 'Keep', style: 'cancel' },
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: async () => {
-            const info = getModelById(modelId);
-            await llamaEngine.release().catch(() => {});
-            await deleteModel(info.fileName).catch(() => {});
-            onNeedModel();
-          },
+          onPress: onDeleteModel,
         },
       ],
     );
-  }, [modelId, onNeedModel]);
+  }, [modelId, onDeleteModel]);
 
-  const awaitingFirstToken =
-    messages.length > 0 &&
-    messages[messages.length - 1].role === 'assistant' &&
-    messages[messages.length - 1].text === '';
+  const edgeSwipe = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_evt, gesture) =>
+        gesture.dx > 14 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.5,
+      onPanResponderRelease: (_evt, gesture) => {
+        if (gesture.dx > 36 || gesture.vx > 0.35) {
+          Keyboard.dismiss();
+          setSidebarOpen(true);
+        }
+      },
+    }),
+  ).current;
+
+  const setAppearanceMode = useCallback((nextMode: 'dark' | 'light', origin?: WaveOrigin) => {
+    const result = agenda.commands.execute({
+      command: 'theme.set',
+      value: { ...preference, mode: nextMode },
+    }, { kind: 'manual' });
+    if (result.status === 'result') apply(result.value, origin);
+  }, [agenda.commands, apply, preference]);
+
+  const resolveCitation = useCallback((id: string) => {
+    const excerpt = documents.citation(id);
+    return excerpt ? { title: excerpt.title, locator: excerpt.locator } : undefined;
+  }, [documents]);
+
+  const chatKey = temporary ? `temporary-${temporaryKey}` : (activeSession ?? 'default');
+  const activeModelLabel = fixture ? 'MiniCPM 1B' : modelPath ? getModelById(modelId).shortLabel : 'No model';
+  const docCount = documents.list().length;
+  const memCount = memory.list().length;
+  const todayAgendaCount = useMemo(() => {
+    const list = agenda.commands.execute({ command: 'agenda.list', range: 'today' }, { kind: 'manual' });
+    return list.status === 'result' ? list.value.length : 0;
+  }, [agenda.commands]);
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={8}>
-        <ChatHeader
-          tokPerSec={lastTps}
-          ready={engineReady}
-          onClear={doClear}
-          onModels={() => setModelsOpen(true)}
-        />
-        <PersonaChips active={persona} onPick={pickPersona} />
-
-        {engineError ? (
-          <View style={styles.errWrap}>
-            <Text style={styles.errTitle}>The model wouldn't wake up.</Text>
-            <Text style={styles.errBody}>{engineError}</Text>
-            <Pressable style={styles.errBtn} onPress={onNeedModel}>
-              <Text style={styles.errBtnText}>Back to setup</Text>
-            </Pressable>
-          </View>
-        ) : (
-          <FlatList
-            ref={listRef}
-            data={messages}
-            keyExtractor={m => m.id}
-            renderItem={({ item }) => <MessageBubble msg={item} />}
-            ListEmptyComponent={
-              engineReady ? (
-                <EmptyState />
-              ) : (
-                <View style={styles.waking}>
-                  <TypingDots />
-                </View>
-              )
-            }
-            ListFooterComponent={awaitingFirstToken ? <TypingDots /> : <View style={{ height: 8 }} />}
-            contentContainerStyle={messages.length === 0 ? undefined : styles.list}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
+    <KeyboardAvoidingView style={styles.safe} behavior={ios ? 'padding' : undefined}>
+      <AtmosphericBackground />
+      <SafeAreaView style={styles.flex} edges={['top', 'left', 'right']}>
+        {section === 'Today' && (
+          <TodayPage
+            commands={agenda.commands}
+            documentCount={docCount}
+            memoryCount={memCount}
+            onMenu={() => { Keyboard.dismiss(); setSidebarOpen(true); }}
+            onAgenda={() => openAgenda()}
+            onEdit={openAgenda}
+            onLibrary={() => showSection('Library')}
+            onMemory={() => { Keyboard.dismiss(); setMemoryOpen(true); }}
+            onPlan={prompt => { setSuggestion({ text: prompt }); showSection('Chat'); }}
           />
         )}
+        {section === 'Library' && <DocumentSheet inline library={documents}
+          onMenu={() => { Keyboard.dismiss(); setSidebarOpen(true); }}
+          onClose={() => showSection('Chat')}
+          onMemory={() => { Keyboard.dismiss(); setMemoryOpen(true); }}
+          onSettings={() => { Keyboard.dismiss(); setSettings('main'); }}
+          onRemove={() => {
+            if (orchestrator.isGenerating) orchestrator.stop();
+            orchestrator.invalidateRecall();
+          }}
+          onAsk={question => { showSection('Chat'); send(`Ask documents: ${question}`); }} />}
 
-        <View style={styles.personaNote}>
-          <Text style={styles.personaNoteText}>
-            {PERSONAS[persona].label} mode · {PERSONAS[persona].tagline} · context kept on-device
-          </Text>
+        <View style={[styles.flex, section !== 'Chat' && styles.hidden]}>
+          <ChatHeader
+            temporary={temporary}
+            modelLabel={activeModelLabel}
+            modeLabel={PERSONAS[persona].label}
+            onMenu={() => { Keyboard.dismiss(); setSidebarOpen(true); }}
+            onNewChat={() => { Keyboard.dismiss(); selectSession(); }}
+            onModelPress={() => { Keyboard.dismiss(); setSettings('models'); }}
+            onSettings={() => { Keyboard.dismiss(); setSettings('main'); }}
+          />
+          {(engineError || memoryPaused) && (
+          <View style={styles.errWrap}>
+            <Text style={styles.errTitle}>{memoryPaused ? 'Model paused to free memory' : 'Could not load the model'}</Text>
+            {!!engineError && <Text style={styles.errBody}>{engineError}</Text>}
+            <Pressable accessibilityRole="button" style={styles.errBtn}
+              onPress={memoryPaused ? () => setMemoryPaused(false) : onNeedModel}>
+              <Text style={styles.errBtnText}>{memoryPaused ? 'Reload model' : 'Open setup'}</Text>
+            </Pressable>
+          </View>
+          )}
+          <ChatTranscript key={`transcript-${chatKey}`} orchestrator={orchestrator} ready
+            onCitation={openCitation} resolveCitation={resolveCitation}
+            onRemember={temporary ? undefined : remember} renderCard={renderCard} />
+
+          <View style={[styles.composerDock, !keyboardVisible && { paddingBottom: Math.max(0, bottom - 4) }]}>
+            <ChatInput
+              ready
+              generating={busy}
+              draft={drafts[chatKey] ?? ''}
+              onDraftChange={text => setDrafts(prev => ({ ...prev, [chatKey]: text }))}
+              onSend={send}
+              onStop={stop}
+              suggestion={suggestion}
+              onOpenTools={() => openAgenda()}
+              onOpenLibrary={() => showSection('Library')}
+              attachment={projector && engineReady ? {
+                label: vision.input ? 'Remove test photo' : vision.progress === undefined
+                  ? 'Attach test photo' : `Cancel vision add-on download, ${Math.round(vision.progress * 100)} percent`,
+                active: !!vision.input,
+                progress: vision.progress,
+                onPress: vision.input ? vision.remove : vision.progress === undefined ? vision.select : vision.cancel,
+              } : undefined}
+            />
+          </View>
         </View>
-        <ChatInput generating={busy} onSend={send} onStop={stop} />
-      </KeyboardAvoidingView>
+        {!keyboardVisible && section !== 'Chat' && (
+          <View style={{ paddingBottom: bottom }}>
+            <DaybookTabs current={section} onSelect={showSection} onTools={() => openAgenda()} />
+          </View>
+        )}
+        {!sidebarOpen && <View {...edgeSwipe.panHandlers} style={styles.edgeZone} />}
+      </SafeAreaView>
 
-      {/* Model switcher sheet */}
-      <Modal visible={modelsOpen} transparent animationType="slide" onRequestClose={() => setModelsOpen(false)}>
-        <Pressable style={styles.scrim} onPress={() => setModelsOpen(false)}>
-          <Pressable style={styles.sheet} onPress={() => {}}>
-            <Text style={styles.sheetTitle}>Brains on this phone</Text>
-            <Text style={styles.sheetSub}>Switch brains or free space. Downloads happen on Wi-Fi.</Text>
-            {MODELS.map(m => (
-              <ModelRow
-                key={m.id}
-                name={m.label}
-                meta={`${m.quant} · ${m.sizeLabel}`}
-                active={m.id === modelId}
-                onPress={() => {
-                  setModelsOpen(false);
-                  if (m.id !== modelId) onSwitchModel(m.id);
-                }}
-              />
-            ))}
-            <Pressable style={styles.dangerBtn} onPress={() => { setModelsOpen(false); removeModel(); }}>
-              <Text style={styles.dangerText}>Delete current model file</Text>
-            </Pressable>
-            <Pressable style={styles.doneBtn} onPress={() => setModelsOpen(false)}>
-              <Text style={styles.doneText}>Done</Text>
-            </Pressable>
-          </Pressable>
-        </Pressable>
-      </Modal>
-    </SafeAreaView>
+      <SidebarDrawer
+        open={sidebarOpen}
+        section={section}
+        agendaCount={todayAgendaCount}
+        modelLabel={activeModelLabel}
+        sessions={sessions}
+        activeSession={activeSession}
+        temporary={temporary}
+        workspace={workspace}
+        busy={busy}
+        onClose={() => setSidebarOpen(false)}
+        onSelectSection={next => { setSidebarOpen(false); showSection(next); }}
+        onNewChat={() => { setSidebarOpen(false); selectSession(); showSection('Chat'); }}
+        onTemporary={() => { setSidebarOpen(false); startTemporary(); showSection('Chat'); }}
+        onSelectSession={id => { setSidebarOpen(false); selectSession(id); showSection('Chat'); }}
+        onDeleteSession={deleteSavedSession}
+        onSelectWorkspace={id => { chooseWorkspace(id); }}
+        onCreateWorkspace={name => { createWorkspace(name); }}
+        onOpenTools={() => { setSidebarOpen(false); openAgenda(); }}
+        onOpenModels={() => { setSidebarOpen(false); setSettings('models'); }}
+        onOpenSettings={() => { setSidebarOpen(false); setSettings('main'); }}
+        onSetAppearanceMode={setAppearanceMode}
+      />
+
+      {docsOpen && (
+        <DocumentSheet library={documents} citation={citation}
+          onClose={() => setDocsOpen(false)}
+          onRemove={() => {
+            if (orchestrator.isGenerating) orchestrator.stop();
+            orchestrator.invalidateRecall();
+          }}
+          onAsk={question => { setDocsOpen(false); send(`Ask documents: ${question}`); }} />
+      )}
+      {memoryOpen && <MemorySheet memory={memory} onChange={invalidateRecall} onClose={() => setMemoryOpen(false)} />}
+
+      {sessionsOpen && (
+        <SessionSheet
+          sessions={sessions}
+          active={activeSession}
+          workspace={workspace}
+          busy={busy}
+          crossChat={crossChat}
+          onClose={() => setSessionsOpen(false)}
+          onSelect={selectSession}
+          onTemporary={startTemporary}
+          onWorkspace={chooseWorkspace}
+          onCreateWorkspace={createWorkspace}
+          onClear={doClear}
+          onDelete={deleteSavedSession}
+          onRecall={enabled => {
+            try {
+              if (!enabled) {
+                orchestrator.setCrossChatRecall(false);
+                onRecallChange(false);
+              }
+              sessions.saveRecall(enabled);
+              if (enabled) {
+                orchestrator.setCrossChatRecall(true);
+                onRecallChange(true);
+              }
+            } catch {
+              Alert.alert('Could not save the recall preference');
+            }
+          }}
+        />
+      )}
+
+      {agendaOpen && (
+        <AgendaSheet
+          services={agenda}
+          request={agendaRequest}
+          editing={editingEvent}
+          onClose={() => { setAgendaOpen(false); setAgendaRequest(undefined); setEditingEvent(undefined); }}
+          onSaved={(item, origin) => {
+            if (origin.kind !== 'chat' || origin.sessionId !== orchestrator.sessionId) return;
+            try {
+              orchestrator.addLocalNote('Agenda entry saved.', { kind: 'agenda', id: item.id });
+            } catch {
+              Alert.alert('Event saved', 'The receipt is available in your agenda.');
+            }
+          }}
+        />
+      )}
+
+      <ModelSheet
+        open={!!settings}
+        onClose={() => setSettings(undefined)}
+        title={settings === 'models' ? 'Models' : settings === 'appearance' ? 'Appearance' : 'Settings'}>
+        {settings && settings !== 'main' && <DaybookAction label="‹ Settings" onPress={() => setSettings('main')} />}
+        {settings === 'main' && <>
+          <DaybookAction label={`Models · ${fixture ? 'MiniCPM 1B' : modelPath ? getModelById(modelId).shortLabel : 'Choose a model'}`}
+            onPress={() => setSettings('models')} />
+          {__DEV__ && lastTps !== null && <Text style={styles.preferenceMeta}>{lastTps} tokens/sec</Text>}
+          <DaybookAction label="Appearance" onPress={() => setSettings('appearance')} />
+          <DaybookAction label="History & Workspaces" onPress={() => { setSettings(undefined); setSessionsOpen(true); }} />
+          <Text accessibilityRole="header" style={styles.preferenceTitle}>Conversation mode</Text>
+          <PersonaChips active={persona} onPick={pickPersona} />
+          {__DEV__ && fixture && <>
+            <Text accessibilityRole="header" style={styles.preferenceTitle}>Preview fixtures</Text>
+            <DaybookAction label="Load sample day" onPress={() => {
+              setSettings(undefined);
+              seedDaybook(agenda.commands, documents).catch(error => Alert.alert('Sample day', String(error)));
+              showSection('Today');
+            }} />
+            <DaybookAction label="Open long conversation" disabled={busy} onPress={() => {
+              startTemporary();
+              orchestrator.restore(longDaybookChat());
+              setSettings(undefined);
+            }} />
+          </>}
+        </>}
+        {settings === 'appearance' && <AppearanceSheet inline commands={agenda.commands} onClose={() => setSettings('main')} />}
+        {settings === 'models' && <>{AVAILABLE_MODELS.map(m => (
+          <ModelRow
+            key={m.id}
+            name={m.label}
+            meta={m.quant + ' · ' + m.sizeLabel}
+            active={m.id === modelId}
+            onPress={() => {
+              setSettings(undefined);
+              if (!fixture && m.id !== modelId) onSwitchModel(m.id);
+            }}
+          />
+        ))}
+        {!fixture && !modelPath && <Pressable accessibilityRole="button" style={styles.errBtn}
+          onPress={() => { setSettings(undefined); onNeedModel(); }}>
+          <Text style={styles.errBtnText}>Download selected model</Text>
+        </Pressable>}
+        {!fixture && !!modelPath && <Pressable accessibilityRole="button" style={styles.dangerBtn} onPress={() => { setSettings(undefined); removeModel(); }}>
+          <Text style={styles.dangerText}>Delete current model file</Text>
+        </Pressable>}</>}
+      </ModelSheet>
+    </KeyboardAvoidingView>
   );
 }
 
-export function ModelRow({ name, meta, active, onPress }: { name: string; meta: string; active: boolean; onPress: () => void }) {
-  return (
-    <Pressable onPress={onPress} style={[styles.row, active && styles.rowActive]}>
-      <View>
-        <Text style={[styles.rowName, active && styles.rowNameActive]}>{name}</Text>
-        <Text style={styles.rowMeta}>{meta}</Text>
-      </View>
-      <View style={[styles.radio, active && styles.radioActive]}>
-        {active && <View style={styles.radioDot} />}
-      </View>
-    </Pressable>
-  );
-}
-
-export async function checkModelReady(id: string) {
-  const info = getModelById(id);
-  return modelExists(info.fileName);
-}
-
-const styles = StyleSheet.create({
+const makeStyles = (palette: Palette) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: palette.paper },
   flex: { flex: 1 },
-  list: { paddingVertical: 10, paddingBottom: 6 },
-  waking: { paddingTop: 30 },
-  personaNote: { alignItems: 'center', paddingBottom: 2 },
-  personaNoteText: { fontSize: 11, color: palette.faint },
-  errWrap: { flex: 1, padding: 24, justifyContent: 'center' },
-  errTitle: { fontFamily: 'Georgia', fontSize: 22, color: palette.pineDeep, fontWeight: '700' },
-  errBody: { marginTop: 8, fontSize: 13.5, color: palette.danger, lineHeight: 19 },
-  errBtn: { marginTop: 16, backgroundColor: palette.pine, borderRadius: 14, padding: 14, alignItems: 'center' },
-  errBtnText: { color: '#FFFDF6', fontWeight: '800' },
-  scrim: { flex: 1, backgroundColor: 'rgba(26,46,40,0.35)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: palette.card, borderTopLeftRadius: 26, borderTopRightRadius: 26, padding: 20, paddingBottom: 30, borderTopWidth: 1, borderColor: palette.line },
-  sheetTitle: { fontFamily: 'Georgia', fontSize: 21, fontWeight: '700', color: palette.pineDeep },
-  sheetSub: { marginTop: 4, fontSize: 12.5, color: palette.muted, marginBottom: 12 },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderWidth: 1, borderColor: palette.lineSoft, borderRadius: 14, padding: 13, marginTop: 8, backgroundColor: palette.paper },
-  rowActive: { borderColor: palette.pine, backgroundColor: palette.mintSoft },
-  rowName: { fontSize: 14.5, fontWeight: '700', color: palette.ink },
-  rowNameActive: { color: palette.pineDeep },
-  rowMeta: { marginTop: 2, fontSize: 12, color: palette.muted },
-  radio: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: palette.sage, alignItems: 'center', justifyContent: 'center' },
-  radioActive: { borderColor: palette.pine },
-  radioDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: palette.pine },
-  dangerBtn: { marginTop: 14, borderWidth: 1, borderColor: palette.danger, borderRadius: 14, padding: 13, alignItems: 'center' },
-  dangerText: { color: palette.danger, fontWeight: '700' },
-  doneBtn: { marginTop: 10, backgroundColor: palette.pine, borderRadius: 14, padding: 14, alignItems: 'center' },
-  doneText: { color: '#FFFDF6', fontWeight: '800' },
+  hidden: { display: 'none' },
+  composerDock: { paddingBottom: 0 },
+  edgeZone: { position: 'absolute', left: 0, top: 64, bottom: 72, width: 20, zIndex: 10 },
+  errWrap: {
+    marginHorizontal: 20,
+    marginTop: 12,
+    padding: 16,
+    borderRadius: 16,
+    backgroundColor: palette.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: palette.line,
+  },
+  errTitle: { fontSize: 17, color: palette.ink, fontWeight: '600' },
+  errBody: { marginTop: 6, fontSize: 14, color: palette.danger, lineHeight: 20 },
+  errBtn: { marginTop: 14, backgroundColor: palette.pine, borderRadius: 14, minHeight: 44, paddingHorizontal: 16, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
+  errBtnText: { color: palette.onAccent, fontWeight: '600', fontSize: 15 },
+  dangerBtn: { marginTop: 16, minHeight: 46, justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: palette.danger, borderRadius: 14, padding: 13, alignItems: 'center' },
+  dangerText: { color: palette.danger, fontWeight: '600', fontSize: 15 },
+  preferenceTitle: { color: palette.muted, marginTop: 22, fontSize: 11, fontWeight: '600', letterSpacing: 1.4, textTransform: 'uppercase' },
+  preferenceMeta: { color: palette.muted, fontSize: 13, marginTop: 2, fontVariant: ['tabular-nums'] },
 });

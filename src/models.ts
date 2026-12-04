@@ -1,3 +1,5 @@
+import evaluation from '../scripts/model-evaluation.json';
+
 /**
  * Model catalog — GGUF builds that run on-device via llama.rn / llama.cpp.
  *
@@ -13,11 +15,13 @@ export interface ModelInfo {
   /** Full HTTPS URL to the .gguf on Hugging Face */
   url: string;
   sizeBytes: number;
+  sha256: string;
   sizeLabel: string;
   quant: string;
   context: number;
   description: string;
   recommended?: boolean;
+  projector?: Pick<ModelInfo, 'fileName' | 'url' | 'sizeBytes' | 'sha256'>;
 }
 
 export const MODELS: ModelInfo[] = [
@@ -27,9 +31,10 @@ export const MODELS: ModelInfo[] = [
     shortLabel: 'MiniCPM 1B',
     fileName: 'minicpm-1b-Q4_K_M.gguf',
     // openbmb MiniCPM5-1B GGUF — Q4_K_M ≈ 657MB. Best quality/size for phones.
-    url: 'https://huggingface.co/openbmb/MiniCPM5-1B-GGUF/resolve/main/MiniCPM5-1B-Q4_K_M.gguf',
-    sizeBytes: 657 * 1024 * 1024,
-    sizeLabel: '657 MB',
+    url: 'https://huggingface.co/openbmb/MiniCPM5-1B-GGUF/resolve/5385560dd3e232bcc3577fd9442c332cad2facbd/MiniCPM5-1B-Q4_K_M.gguf',
+    sizeBytes: 688065920,
+    sha256: '81b64d05a23b17b34c475f42b3e72fbde62d4b92cc34541f7a8031d0752deafa',
+    sizeLabel: '656 MB',
     quant: 'Q4_K_M',
     context: 4096,
     description:
@@ -41,9 +46,10 @@ export const MODELS: ModelInfo[] = [
     label: 'MiniCPM 1B · Lite Q3',
     shortLabel: 'MiniCPM Lite',
     fileName: 'minicpm-1b-Q3_K_M.gguf',
-    url: 'https://huggingface.co/mradermacher/MiniCPM5-1B-SFT-GGUF/resolve/main/MiniCPM5-1B-SFT.Q3_K_M.gguf',
-    sizeBytes: 700 * 1024 * 1024,
-    sizeLabel: '~700 MB',
+    url: 'https://huggingface.co/mradermacher/MiniCPM5-1B-SFT-GGUF/resolve/a93cc36844bbccf104b04597bf195072620665dc/MiniCPM5-1B-SFT.Q3_K_M.gguf',
+    sizeBytes: 580982688,
+    sha256: '1e1c61647f26e84d063801a8653b02e6964f6ad769217f1dc74bfa346fa2d32a',
+    sizeLabel: '~554 MB',
     quant: 'Q3_K_M',
     context: 4096,
     description:
@@ -54,18 +60,37 @@ export const MODELS: ModelInfo[] = [
     label: 'Qwen 0.5B · Q8',
     shortLabel: 'Qwen Tiny',
     fileName: 'qwen2.5-0.5b-Q8_0.gguf',
-    url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q8_0.gguf',
-    sizeBytes: 560 * 1024 * 1024,
-    sizeLabel: '~560 MB',
+    url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q8_0.gguf',
+    sizeBytes: 675710816,
+    sha256: 'ca59ca7f13d0e15a8cfa77bd17e65d24f6844b554a7b6c12e07a5f89ff76844e',
+    sizeLabel: '~644 MB',
     quant: 'Q8_0',
     context: 4096,
     description:
-      'Ultra-light emergency fallback. Smallest download, runs on almost anything, weaker reasoning.',
+      'Ultra-light emergency fallback. Small parameter count, runs on a wide range of devices, weaker reasoning.',
   },
 ];
 
 export const DEFAULT_MODEL = MODELS[0];
 
+// Development builds expose only the candidates needed for the phone comparison.
+export const AVAILABLE_MODELS: ModelInfo[] = __DEV__ ? [
+  ...MODELS, ...evaluation.candidates.filter(candidate => candidate.id.startsWith('qwen35-')).map(candidate => {
+    const tiny = candidate.id === 'qwen35-08b';
+    const base = `https://huggingface.co/${candidate.repository}/resolve/${candidate.revision}/`;
+    const asset = (file: { file: string; bytes: number; sha256: string }) => ({
+      fileName: file.file, sizeBytes: file.bytes, sha256: file.sha256, url: base + file.file,
+    });
+    const label = tiny ? 'Qwen3.5 0.8B' : 'Qwen3.5 2B';
+    return {
+      ...asset(candidate.text), id: candidate.id, label, shortLabel: label,
+      quant: tiny ? 'Q4_0' : 'Q4_K_M', sizeLabel: tiny ? '537 MB' : '1.19 GB', context: evaluation.context,
+      description: 'Debug evaluation. iPhone performance is pending.',
+      ...(candidate.projector ? { projector: asset(candidate.projector) } : {}),
+    };
+  }),
+] : MODELS;
+
 export function getModelById(id: string): ModelInfo {
-  return MODELS.find(m => m.id === id) ?? DEFAULT_MODEL;
+  return AVAILABLE_MODELS.find(m => m.id === id) ?? DEFAULT_MODEL;
 }

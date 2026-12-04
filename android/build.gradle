@@ -20,3 +20,12 @@ buildscript {
 }
 
 apply plugin: "com.facebook.react.rootproject"
+
+subprojects { subproject ->
+    if (System.getProperty("os.name").toLowerCase().contains("windows")) {
+        subproject.plugins.withId("com.android.library") {
+            subproject.android.externalNativeBuild.cmake.buildStagingDirectory = new File(System.getProperty("user.home"), ".verdant/cxx/${subproject.name}")
+            subproject.android.defaultConfig.externalNativeBuild.cmake.arguments("-DCMAKE_OBJECT_PATH_MAX=160")
+        }
+    }
+}

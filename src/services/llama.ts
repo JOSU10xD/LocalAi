@@ -1,114 +1,208 @@
-/**
- * LlamaEngine — thin, crash-safe wrapper around llama.rn (llama.cpp).
- *
- * - Singleton: one context at a time (phone RAM is precious).
- * - initLlama with phone-sane defaults: n_ctx 4096, GPU offload where free.
- * - completion() streams tokens via llama.rn's callback.
- * - stopCompletion() + release() for lifecycle safety.
- *
- * llama.rn is an optional native module: the JS bundle imports it lazily so
- * Jest / Metro (without a native build) never crash on `require`.
- */
+import type { LlamaContext } from 'llama.rn';
+import type { Engine, EngineCompletionParams } from '../agent/orchestrator';
+import { visibleReply } from './replyText';
 
-import type { EngineCompletionParams } from '../agent/orchestrator';
-
-// Lazy native binding — avoids hard crash when running in Jest or web preview.
-let RnLlama: any = null;
-function native() {
-  if (!RnLlama) {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    RnLlama = require('llama.rn');
-  }
-  return RnLlama;
+function native(): typeof import('llama.rn') {
+  return require('llama.rn');
 }
 
 export interface LoadOptions {
   modelPath: string;
-  /** arrière — leave headroom: 4096 ctx is the sweet spot for 1B on 4-6GB phones */
   nCtx?: number;
   nGpuLayers?: number;
 }
 
+export interface LocalVisionInput {
+  projectorPath: string;
+  imagePath: string;
+}
+
+function thinkingOptions(context: LlamaContext) {
+  const metadata = context.model?.metadata as Record<string, unknown> | undefined;
+  const template = metadata?.['tokenizer.chat_template'];
+  return typeof template === 'string' && template.includes('enable_thinking')
+    ? { enable_thinking: false, reasoning_format: 'auto' as const }
+    : {};
+}
+
 class LlamaEngine {
-  private context: any = null;
+  private context: LlamaContext | null = null;
   private loadedPath: string | null = null;
-  private loading: Promise<void> | null = null;
+  private loadedContextSize = 0;
+  private transition: Promise<void> | null = null;
+  private generation: ReturnType<Engine['completion']> | null = null;
+  private stopping: Promise<void> | null = null;
+  private stopRequested = false;
+  private stoppedAfterFirstToken = false;
+  private clearing: Promise<void> | null = null;
+  private projectorPath: string | null = null;
 
-  get isLoaded(): boolean {
-    return !!this.context;
-  }
-
-  get path(): string | null {
-    return this.loadedPath;
-  }
-
-  /** Load (or re-use) the GGUF at `modelPath`. Safe to call repeatedly. */
   load(opts: LoadOptions): Promise<void> {
-    if (this.context && this.loadedPath === opts.modelPath) return Promise.resolve();
-    if (this.loading && this.loadedPath === opts.modelPath) return this.loading;
-    this.loadedPath = opts.modelPath;
-    this.loading = (async () => {
-      // Drop any previous context before allocating a new one.
-      await this.release();
-      const { initLlama } = native();
-      this.context = await initLlama({
+    return this.enqueue(async () => {
+      const nCtx = opts.nCtx ?? 4096;
+      if (this.context && this.loadedPath === opts.modelPath && this.loadedContextSize === nCtx) return;
+      await this.releaseContext();
+      this.context = await native().initLlama({
         model: opts.modelPath,
-        use_mlock: true,
-        n_ctx: opts.nCtx ?? 4096,
-        // 0 = CPU only (safest). llama.rn auto-uses Metal/Hexagon where available
-        // when > 0; we default to 1 layer probe and fall back silently.
+        n_ctx: nCtx,
+        // The locked binding disables Metal and sets CPU-only parameters on iOS simulators.
         n_gpu_layers: opts.nGpuLayers ?? 1,
         embedding: false,
       });
-    })();
-    return this.loading;
+      this.loadedPath = opts.modelPath;
+      this.loadedContextSize = nCtx;
+    });
   }
 
   async completion(
     params: EngineCompletionParams,
-    onToken: (tok: string) => void,
-  ): Promise<{ text: string }> {
-    if (!this.context) throw new Error('Model not loaded.');
-    // llama.rn supports both `completion(messages, ...)` chat form and raw prompt.
-    const res = await this.context.completion(
-      {
-        messages: params.messages,
-        n_predict: params.n_predict ?? 512,
-        temperature: params.temperature ?? 0.7,
-        top_p: params.top_p ?? 0.9,
-        repeat_penalty: params.repeat_penalty ?? 1.1,
-        stop: params.stop,
-        emit_partial_completion: true,
+    onToken: Parameters<Engine['completion']>[1],
+  ): ReturnType<Engine['completion']> {
+    return this.runCompletion(params, onToken);
+  }
+
+  async completeVision(
+    params: EngineCompletionParams,
+    image: LocalVisionInput,
+    onToken: Parameters<Engine['completion']>[1],
+  ): ReturnType<Engine['completion']> {
+    if (![image.projectorPath, image.imagePath].every(path => /^(?:file:\/\/)?\//.test(path))) {
+      throw new Error('Vision requires local app-owned files.');
+    }
+    return this.runCompletion(params, onToken, image);
+  }
+
+  private runCompletion(params: EngineCompletionParams, onToken: Parameters<Engine['completion']>[1],
+    image?: LocalVisionInput): ReturnType<Engine['completion']> {
+    const context = this.context;
+    if (!context || !this.loadedPath || this.transition) throw new Error('Model not loaded.');
+    if (this.generation) throw new Error('A reply is already in progress.');
+
+    this.stopRequested = false;
+    this.stoppedAfterFirstToken = false;
+    let raw = '';
+    let previous = '';
+    const invoke = async () => {
+      let messages: NonNullable<Parameters<LlamaContext['completion']>[0]['messages']> = params.messages;
+      if (!image && this.projectorPath) {
+        await context.releaseMultimodal();
+        this.projectorPath = null;
+      }
+      if (image) {
+        if (this.projectorPath !== image.projectorPath) {
+          if (this.projectorPath) await context.releaseMultimodal();
+          this.projectorPath = null;
+          const loaded = await context.initMultimodal({ path: image.projectorPath, image_max_tokens: 512 });
+          if (!loaded || !(await context.getMultimodalSupport()).vision) {
+            await context.releaseMultimodal().catch(() => {});
+            throw new Error('This model and projector could not load vision.');
+          }
+          this.projectorPath = image.projectorPath;
+        }
+        if (this.stopRequested) throw new Error('Stopped');
+        const last = params.messages.at(-1);
+        if (last?.role !== 'user') throw new Error('Vision requires a user question.');
+        const uri = image.imagePath.startsWith('file://') ? image.imagePath : `file://${image.imagePath}`;
+        messages = [...params.messages.slice(0, -1), { role: 'user', content: [
+          { type: 'text', text: last.content }, { type: 'image_url', image_url: { url: uri } },
+        ] }];
+      }
+      return context.completion({
+        ...params,
+        messages,
+        stop: [...(params.stop ?? [])],
+        ...thinkingOptions(context),
       },
-      (data: any) => {
-        const tok: string = data?.token ?? '';
-        if (tok) onToken(tok);
+      ({ token, content, reasoning_content }) => {
+        if (this.stopRequested) {
+          // A stop during asynchronous prompt formatting can precede the native start.
+          if (!this.stoppedAfterFirstToken) {
+            this.stoppedAfterFirstToken = true;
+            this.stopping = this.interrupt(context).catch(() => {});
+          }
+          return;
+        }
+        raw += token ?? '';
+        const visible = visibleReply(reasoning_content ? content ?? '' : raw, true);
+        if (visible === previous) return;
+        previous = visible;
+        onToken(visible);
       },
-    );
-    return { text: String(res?.text ?? '') };
+      );
+    };
+    const generation = invoke().then(result => ({
+      text: visibleReply(result.reasoning_content ? result.content ?? '' : result.text, false, true),
+      tokensPredicted: result.tokens_predicted,
+    })).finally(async () => {
+      await this.stopping?.catch(() => {});
+      this.stopping = null;
+      this.generation = null;
+    });
+    this.generation = generation;
+    return generation;
+  }
+
+  async countPromptTokens(messages: EngineCompletionParams['messages']) {
+    await this.clearing;
+    const context = this.context;
+    if (!context || this.transition) throw new Error('Model not loaded.');
+    const formatted = await context.getFormattedChat(messages, null, thinkingOptions(context));
+    return (await context.tokenize(formatted.prompt)).tokens.length;
+  }
+
+  clearPromptCache() {
+    const context = this.context;
+    const generation = this.generation;
+    const plan = this.clearing ?? Promise.resolve();
+    const pending = plan.catch(() => {}).then(async () => {
+      await generation?.catch(() => {});
+      if (context && context === this.context) await context.clearCache(true);
+    }).finally(() => {
+      if (this.clearing === pending) this.clearing = null;
+    });
+    this.clearing = pending;
+    return pending;
   }
 
   async stopCompletion(): Promise<void> {
-    try {
-      await this.context?.stopCompletion?.();
-    } catch {
-      // ignore — engine may be idle
-    }
+    if (!this.context || !this.generation) return;
+    this.stopRequested = true;
+    this.stopping ??= this.interrupt(this.context);
+    await this.stopping;
   }
 
-  async release(): Promise<void> {
-    try {
-      if (this.context?.release) await this.context.release();
-      else {
-        try {
-          await native()?.releaseAllLlama?.();
-        } catch {
-          /* noop */
-        }
-      }
-    } finally {
-      this.context = null;
+  private async interrupt(context: LlamaContext): Promise<void> {
+    await context.stopCompletion();
+  }
+
+  release(): Promise<void> {
+    return this.enqueue(() => this.releaseContext());
+  }
+
+  private enqueue(operation: () => Promise<void>): Promise<void> {
+    const previous = this.transition ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(operation).finally(() => {
+      if (this.transition === next) this.transition = null;
+    });
+    this.transition = next;
+    return next;
+  }
+
+  private async releaseContext(): Promise<void> {
+    const context = this.context;
+    if (!context) return;
+    const generation = this.generation;
+    if (generation) {
+      await this.stopCompletion().catch(() => {});
+      await generation.catch(() => {});
     }
+    await this.clearing?.catch(() => {});
+    this.loadedPath = null;
+    this.loadedContextSize = 0;
+    // Keep the handle if release rejects so a later transition can retry it.
+    await context.release();
+    this.context = null;
+    this.projectorPath = null;
   }
 }
 
