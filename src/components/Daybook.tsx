@@ -1,11 +1,11 @@
-import React, { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Animated, AppState, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { deviceZone, displayAgenda, type AgendaItem } from '../services/agenda';
 import type { CommandRegistry } from '../services/commands';
 import { fontDisplay, fontMono, radius, typeScale, useAppearance, useThemedStyles, type Palette } from '../theme';
 import { FolioIcon, type FolioIconName } from './FolioIcon';
 import { FolioSurface } from './FolioSurface';
-import { useFolioSettle, usePressScale, useTactile } from './motion';
+import { useEffectiveMotion, useFolioSettle, usePressScale, useTactile } from './motion';
 import { useReduceMotion } from './useReduceMotion';
 import { VerdantMark } from './VerdantMark';
 
@@ -23,41 +23,101 @@ const DOCK_ITEMS: Array<{ key: DaybookSection | 'Tools'; label: string; icon: Fo
   { key: 'Tools', label: 'Tools', icon: 'tools' },
 ];
 
-/** Floating translucent 4-tab dock matching Nocturne Studio. */
+function DockTab({ item, active, hasTravellingPill, reduceMotion, onPress }: {
+  item: { key: DaybookSection | 'Tools'; label: string; icon: FolioIconName };
+  active: boolean;
+  hasTravellingPill: boolean;
+  reduceMotion: boolean;
+  onPress: () => void;
+}) {
+  const { palette, styles } = useThemedStyles(makeStyles);
+  const { scale, onPressIn, onPressOut } = usePressScale(reduceMotion);
+  return (
+    <Animated.View style={[styles.tabWrap, { transform: [{ scale }] }]}>
+      <Pressable
+        accessibilityRole="tab"
+        accessibilityState={{ selected: active }}
+        onPressIn={onPressIn}
+        onPressOut={onPressOut}
+        onPress={onPress}
+        style={({ pressed }) => [styles.tab, active && !hasTravellingPill && styles.tabActive, pressed && styles.tabPressed]}>
+        <FolioIcon
+          name={item.icon}
+          size={17}
+          color={active ? palette.pine : palette.muted}
+          weight={active ? 'semibold' : 'regular'}
+        />
+        <Text style={[styles.tabText, active && styles.selectedText]}>{item.label}</Text>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+/** Floating translucent 4-tab dock with travelling selection indicator. */
 export function DaybookTabs({ current, onSelect, onTools }: {
   current: DaybookSection;
   onSelect: (section: DaybookSection) => void;
   onTools?: () => void;
 }) {
-  const { palette, styles } = useThemedStyles(makeStyles);
+  const { styles } = useThemedStyles(makeStyles);
+  const reduceMotion = useReduceMotion();
+  const effectiveMotion = useEffectiveMotion(reduceMotion);
   const tactile = useTactile();
+  const [rowWidth, setRowWidth] = useState(0);
+  const innerWidth = Math.max(0, rowWidth - 12);
+  const slotWidth = innerWidth / DOCK_ITEMS.length;
+  const activeIndex = Math.max(0, DOCK_ITEMS.findIndex(item => item.key === current));
+  const pillX = useRef(new Animated.Value(0)).current;
+  const initialized = useRef(false);
+
+  useEffect(() => {
+    if (slotWidth <= 0) return;
+    const targetX = activeIndex * slotWidth;
+    if (!initialized.current || effectiveMotion === 'off') {
+      initialized.current = true;
+      pillX.setValue(targetX);
+      return;
+    }
+    const anim = Animated.spring(pillX, {
+      toValue: targetX,
+      speed: effectiveMotion === 'full' ? 20 : 26,
+      bounciness: effectiveMotion === 'full' ? 5 : 2,
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [activeIndex, effectiveMotion, pillX, slotWidth]);
+
   return (
     <View style={styles.dockWrap} pointerEvents="box-none">
-      <FolioSurface borderRadius={radius.pill} tone="card" style={styles.dock}>
-        <View style={styles.dockRow} accessibilityRole="tablist">
-          {DOCK_ITEMS.map(item => {
-            const active = item.key === current;
-            return (
-              <Pressable
-                key={item.key}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                onPress={() => {
-                  tactile('selection');
-                  if (item.key === 'Tools') onTools?.();
-                  else onSelect(item.key);
-                }}
-                style={({ pressed }) => [styles.tab, active && styles.tabActive, pressed && styles.tabPressed]}>
-                <FolioIcon
-                  name={item.icon}
-                  size={17}
-                  color={active ? palette.pine : palette.muted}
-                  weight={active ? 'semibold' : 'regular'}
-                />
-                <Text style={[styles.tabText, active && styles.selectedText]}>{item.label}</Text>
-              </Pressable>
-            );
-          })}
+      <FolioSurface borderRadius={radius.pill} tone="card" interactive grouped style={styles.dock}>
+        <View
+          style={styles.dockRow}
+          accessibilityRole="tablist"
+          onLayout={e => setRowWidth(e.nativeEvent.layout.width)}>
+          {slotWidth > 0 && (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.travellingPill,
+                { width: Math.max(0, slotWidth - 2), transform: [{ translateX: pillX }] },
+              ]}
+            />
+          )}
+          {DOCK_ITEMS.map(item => (
+            <DockTab
+              key={item.key}
+              item={item}
+              active={item.key === current}
+              hasTravellingPill={slotWidth > 0}
+              reduceMotion={reduceMotion}
+              onPress={() => {
+                tactile('selection');
+                if (item.key === 'Tools') onTools?.();
+                else onSelect(item.key);
+              }}
+            />
+          ))}
         </View>
       </FolioSurface>
     </View>
@@ -334,8 +394,19 @@ const makeStyles = (color: Palette) => StyleSheet.create({
     paddingVertical: 5,
     gap: 2,
   },
+  travellingPill: {
+    position: 'absolute',
+    left: 6,
+    top: 5,
+    bottom: 5,
+    borderRadius: radius.pill,
+    backgroundColor: color.mintSoft,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: color.line,
+  },
+  tabWrap: { flex: 1 },
   tab: {
-    flex: 1,
+    width: '100%',
     minHeight: 46,
     borderRadius: radius.pill,
     alignItems: 'center',
@@ -386,7 +457,7 @@ const makeStyles = (color: Palette) => StyleSheet.create({
   headerRight: { minWidth: 38, alignItems: 'flex-end' },
   sectionTitle: { ...typeScale.sheetTitle, color: color.ink },
   headerMeta: { fontFamily: fontMono, fontSize: 10, letterSpacing: 0.9, color: color.muted, marginTop: 1 },
-  pageBody: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 24 },
+  pageBody: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 96 },
 
   heroBlock: { marginBottom: 16 },
   todayTitle: { fontFamily: fontDisplay, fontSize: 38, lineHeight: 42, letterSpacing: -0.9, color: color.ink },

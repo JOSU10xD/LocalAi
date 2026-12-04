@@ -1,10 +1,12 @@
 import React, { useState, useSyncExternalStore } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ToolCard } from '../agent/orchestrator';
 import { displayAgenda, type AgendaItem } from '../services/agenda';
 import type { ChartPoint, CommandRegistry } from '../services/commands';
 import { fontMono, radius, typeScale, useThemedStyles, type Palette } from '../theme';
 import { FolioIcon } from './FolioIcon';
+import { usePressScale, useTactile } from './motion';
+import { useReduceMotion } from './useReduceMotion';
 
 const manual = { kind: 'manual' } as const;
 
@@ -12,6 +14,9 @@ export function ToolCardView({ card, commands, onEditEvent }: {
   card: ToolCard; commands: CommandRegistry; onEditEvent: (event: AgendaItem) => void;
 }) {
   const { palette, styles } = useThemedStyles(makeStyles);
+  const reduceMotion = useReduceMotion();
+  const tactile = useTactile();
+  const cardPress = usePressScale(reduceMotion);
   const [error, setError] = useState('');
   const [undo, setUndo] = useState<{ id: string; expected: boolean }>();
   useSyncExternalStore(commands.subscribe, commands.getVersion);
@@ -21,16 +26,20 @@ export function ToolCardView({ card, commands, onEditEvent }: {
 
   if (!('items' in item)) {
     return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`Edit ${item.title}`}
-        onPress={() => onEditEvent(item)}
-        style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
-        <Text style={styles.eyebrow}>Local Agenda</Text>
-        <Text style={styles.title}>{item.title}</Text>
-        <Text style={styles.detail}>{displayAgenda(item)}</Text>
-        <Text style={styles.action}>Edit event →</Text>
-      </Pressable>
+      <Animated.View style={{ transform: [{ scale: cardPress.scale }] }}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Edit ${item.title}`}
+          onPressIn={cardPress.onPressIn}
+          onPressOut={cardPress.onPressOut}
+          onPress={() => { tactile('selection'); onEditEvent(item); }}
+          style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
+          <Text style={styles.eyebrow}>Local Agenda</Text>
+          <Text style={styles.title}>{item.title}</Text>
+          <Text style={styles.detail}>{displayAgenda(item)}</Text>
+          <Text style={styles.action}>Edit event →</Text>
+        </Pressable>
+      </Animated.View>
     );
   }
 

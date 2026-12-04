@@ -2,6 +2,7 @@ import { Animated as WebAnimated } from 'react-native-web';
 export * from 'react-native-web';
 
 export const PermissionsAndroid = undefined;
+export const TurboModuleRegistry = { get: () => null, getEnforcing: () => null };
 export const Animated = {
   ...WebAnimated,
   timing: (value, config) => WebAnimated.timing(value, { ...config, useNativeDriver: false }),

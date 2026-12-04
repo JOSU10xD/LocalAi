@@ -699,7 +699,7 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
           </View>
         </View>
         {!keyboardVisible && section !== 'Chat' && (
-          <View style={{ paddingBottom: bottom }}>
+          <View style={[styles.floatingDockWrap, { paddingBottom: bottom }]} pointerEvents="box-none">
             <DaybookTabs current={section} onSelect={showSection} onTools={() => openAgenda()} />
           </View>
         )}
@@ -850,7 +850,20 @@ const makeStyles = (palette: Palette) => StyleSheet.create({
   downloadStatus: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 8, backgroundColor: palette.cardTint },
   downloadStatusText: { color: palette.pine, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
   hidden: { display: 'none' },
-  composerDock: { paddingBottom: 0 },
+  composerDock: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 15,
+  },
+  floatingDockWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 15,
+  },
   edgeZone: { position: 'absolute', left: 0, top: 64, bottom: 72, width: 20, zIndex: 10 },
   errWrap: {
     marginHorizontal: 20,

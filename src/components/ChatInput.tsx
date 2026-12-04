@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Animated,
+  BackHandler,
   Keyboard,
-  Image,
   Platform,
   Pressable,
   StyleSheet,
@@ -11,9 +12,16 @@ import {
   View,
 } from 'react-native';
 import { radius, useThemedStyles, type Palette } from '../theme';
-import { FolioIcon } from './FolioIcon';
+import { FolioIcon, type FolioIconName } from './FolioIcon';
 import { FolioSurface } from './FolioSurface';
-import { useTactile } from './motion';
+import {
+  useFolioSettle,
+  usePopoverTransition,
+  usePressScale,
+  useStaggeredItem,
+  useTactile,
+} from './motion';
+import { useReduceMotion } from './useReduceMotion';
 
 export interface ComposerAttachmentPreview {
   id: string;
@@ -32,7 +40,7 @@ interface Props {
   onSend: (text: string) => boolean | void | Promise<boolean | void>;
   onStop: () => void;
   suggestion?: { text: string };
-  attachment?: { label: string; active: boolean; progress?: number; onPress: () => void; onCancelDownload?: () => void };
+  attachment?: { label: string; active: boolean; progress?: number; onCancelDownload?: () => void; onPress: () => void };
   previews?: ComposerAttachmentPreview[];
   onOpenCamera?: () => void;
   onImportDocument?: () => void;
@@ -45,6 +53,105 @@ interface Props {
   voiceAvailable?: boolean;
 }
 
+interface MenuEntry {
+  key: string;
+  icon: FolioIconName;
+  label: string;
+  hint: string;
+  active?: boolean;
+  muted?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+}
+
+function MenuActionRow({
+  entry,
+  index,
+  visible,
+  reduceMotion,
+  onClose,
+}: {
+  entry: MenuEntry;
+  index: number;
+  visible: boolean;
+  reduceMotion: boolean;
+  onClose: () => void;
+}) {
+  const { palette, styles } = useThemedStyles(makeStyles);
+  const tactile = useTactile();
+  const { opacity, translateY } = useStaggeredItem(visible, index, reduceMotion);
+  const { scale, onPressIn, onPressOut } = usePressScale(reduceMotion);
+
+  return (
+    <Animated.View style={{ opacity, transform: [{ translateY }, { scale }] }}>
+      <Pressable
+        accessibilityRole="menuitem"
+        accessibilityLabel={`${entry.label}. ${entry.hint}`}
+        disabled={entry.disabled}
+        onPressIn={onPressIn}
+        onPressOut={onPressOut}
+        onPress={() => {
+          tactile('selection');
+          onClose();
+          entry.onPress();
+        }}
+        style={({ pressed }) => [
+          styles.menuRow,
+          entry.active && styles.menuRowActive,
+          pressed && styles.pressed,
+        ]}>
+        <View style={[styles.menuIconWrap, entry.active && styles.menuIconWrapActive]}>
+          <FolioIcon
+            name={entry.icon}
+            size={16}
+            color={entry.active ? palette.pine : entry.muted ? palette.muted : palette.ink}
+          />
+        </View>
+        <View style={styles.menuTextWrap}>
+          <Text style={[styles.menuLabel, entry.active && styles.menuLabelActive]}>{entry.label}</Text>
+          <Text style={styles.menuHint} numberOfLines={1}>{entry.hint}</Text>
+        </View>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+function PreviewChip({
+  item,
+  reduceMotion,
+}: {
+  item: ComposerAttachmentPreview;
+  reduceMotion: boolean;
+}) {
+  const { palette, styles } = useThemedStyles(makeStyles);
+  const tactile = useTactile();
+  const { opacity, translateY } = useFolioSettle(reduceMotion, item.id);
+
+  return (
+    <Animated.View style={{ opacity, transform: [{ translateY }] }}>
+      <FolioSurface borderRadius={radius.sm} tone="card" style={styles.previewChip}>
+        <FolioIcon
+          name={item.kind === 'photo' ? 'photo' : item.kind === 'voice' ? 'mic' : 'doc'}
+          size={14}
+          color={palette.pine}
+        />
+        <View style={styles.previewText}>
+          <Text style={styles.previewLabel} numberOfLines={1}>{item.label}</Text>
+          {!!item.detail && <Text style={styles.previewDetail} numberOfLines={1}>{item.detail}</Text>}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Remove ${item.label}`}
+          hitSlop={6}
+          onPress={() => { tactile('selection'); item.onRemove(); }}
+          style={({ pressed }) => [styles.previewRemove, pressed && styles.pressed]}>
+          <FolioIcon name="close" size={12} color={palette.muted} />
+        </Pressable>
+      </FolioSurface>
+    </Animated.View>
+  );
+}
+
 export function ChatInput({
   ready, generating, draft, onDraftChange, onSend, onStop, suggestion,
   attachment, previews, onOpenCamera, onImportDocument, onOpenTools, onOpenLibrary,
@@ -52,17 +159,10 @@ export function ChatInput({
 }: Props) {
   const { palette, styles } = useThemedStyles(makeStyles);
   const tactile = useTactile();
+  const reduceMotion = useReduceMotion();
   const [localValue, setLocalValue] = useState(draft ?? '');
   const [trayOpen, setTrayOpen] = useState(false);
   const value = draft !== undefined ? draft : localValue;
-  const latest = useRef(value);
-  latest.current = value;
-  const pendingSend = useRef(false);
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
   const setValue = (next: string) => {
     if (onDraftChange) onDraftChange(next);
     else setLocalValue(next);
@@ -72,164 +172,198 @@ export function ChatInput({
   const ios = Platform.OS === 'ios';
   const minHeight = Math.max(38, Math.ceil(22 * fontScale) + 10);
   const maxHeight = Math.max(minHeight, Math.min(132, Math.floor(height * 0.22)));
-  const disabled = !ready || !value.trim() || !!voiceStatus || attachment?.progress !== undefined;
+  const disabled = !ready || !value.trim();
+
+  const closeTray = useCallback(() => setTrayOpen(false), []);
+  const menuAnim = usePopoverTransition(trayOpen, reduceMotion);
+  const plusPress = usePressScale(reduceMotion);
+  const sendPress = usePressScale(reduceMotion);
+  const plusRotation = menuAnim.progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: ['0deg', '45deg'],
+  });
 
   useEffect(() => {
     if (suggestion && !value) setValue(suggestion.text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [suggestion]);
 
-  const send = async () => {
-    const t = value.trim();
-    if (disabled || generating || pendingSend.current) return;
-    pendingSend.current = true;
-    tactile('light');
-    try {
-      if (await onSend(t) === false || !mounted.current) return;
-      if (latest.current === value) setValue('');
+  useEffect(() => {
+    if (!trayOpen || Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       setTrayOpen(false);
-      if (ios) Keyboard.dismiss();
-    } finally {
-      pendingSend.current = false;
-    }
+      return true;
+    });
+    return () => sub.remove();
+  }, [trayOpen]);
+
+  const send = () => {
+    const t = value.trim();
+    if (!t || !ready || generating) return;
+    tactile('light');
+    if (onSend(t) === false) return;
+    setValue('');
+    setTrayOpen(false);
+    if (ios) Keyboard.dismiss();
   };
 
-  const hasTray = Boolean(attachment || onOpenCamera || onImportDocument || onOpenTools || onOpenLibrary || onVoice);
+  const menuEntries: MenuEntry[] = [];
+  if (attachment) {
+    menuEntries.push({
+      key: 'photos',
+      icon: 'photo',
+      label: attachment.active ? 'Remove photo' : 'Photos',
+      hint: attachment.active ? 'Clear attached image' : 'Choose from library',
+      active: attachment.active,
+      disabled: generating,
+      onPress: attachment.onPress,
+    });
+  }
+  if (onOpenCamera) {
+    menuEntries.push({
+      key: 'camera',
+      icon: 'camera',
+      label: 'Camera',
+      hint: 'Capture or attach image',
+      disabled: generating,
+      onPress: onOpenCamera,
+    });
+  }
+  if (onImportDocument || onOpenLibrary) {
+    menuEntries.push({
+      key: 'documents',
+      icon: 'doc',
+      label: 'Documents',
+      hint: 'Import PDF, TXT, or Markdown',
+      disabled: generating,
+      onPress: onImportDocument ?? onOpenLibrary!,
+    });
+  }
+  if (onOpenTools) {
+    menuEntries.push({
+      key: 'tools',
+      icon: 'tools',
+      label: 'Tools',
+      hint: 'Agenda, reminders & calculator',
+      onPress: onOpenTools,
+    });
+  }
+  if (onVoice) {
+    menuEntries.push({
+      key: 'voice',
+      icon: 'mic',
+      label: voiceRecording ? 'Stop voice' : 'Voice',
+      hint: voiceRecording
+        ? 'Finish speech capture'
+        : voiceAvailable
+          ? 'Dictate into composer'
+          : 'Requires whisper.rn on device',
+      active: voiceRecording,
+      muted: !voiceAvailable && !voiceRecording,
+      disabled: generating,
+      onPress: onVoice,
+    });
+  }
+
+  const hasTray = menuEntries.length > 0;
 
   return (
     <View style={styles.wrap}>
-      {attachment?.progress !== undefined && (
-        <Pressable accessibilityRole="button" accessibilityLabel="Cancel vision add-on download" onPress={attachment.onCancelDownload}>
-          <Text style={styles.attachmentStatus} accessibilityLiveRegion="polite">
-            Vision add-on · {Math.round(attachment.progress * 100)}% · Cancel
-          </Text>
-        </Pressable>
+      {trayOpen && (
+        <Pressable
+          accessible={false}
+          onPress={closeTray}
+          style={styles.dismissBackdrop}
+        />
       )}
-      {voiceStatus && (
-        <View style={styles.previewRow}>
-          <Text style={styles.attachmentStatus} accessibilityLiveRegion="polite">{voiceStatus}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Cancel voice input" onPress={onCancelVoice}>
-            <Text style={styles.attachmentStatus}>Cancel</Text>
-          </Pressable>
+
+      {attachment?.progress !== undefined && (
+        <View style={styles.statusRow}>
+          <Text style={styles.attachmentStatus} accessibilityLiveRegion="polite">
+            Vision add-on · {Math.round(attachment.progress * 100)}%
+          </Text>
+          {attachment.onCancelDownload && (
+            <Pressable accessibilityRole="button" onPress={attachment.onCancelDownload}>
+              <Text style={styles.statusCancel}>Cancel</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+      {!!voiceStatus && (
+        <View style={styles.statusRow}>
+          <Text style={styles.attachmentStatus} accessibilityLiveRegion="polite">
+            {voiceStatus}
+          </Text>
+          {onCancelVoice && (
+            <Pressable accessibilityRole="button" onPress={onCancelVoice}>
+              <Text style={styles.statusCancel}>Cancel</Text>
+            </Pressable>
+          )}
         </View>
       )}
 
       {!!previews?.length && (
         <View style={styles.previewRow}>
           {previews.map(item => (
-            <FolioSurface key={item.id} borderRadius={radius.sm} tone="card" style={styles.previewChip}>
-              {item.imagePath ? <Image
-                accessible={false}
-                source={{ uri: item.imagePath.startsWith('/') ? `file://${item.imagePath}` : item.imagePath }}
-                style={styles.previewImage}
-              /> : <FolioIcon
-                name={item.kind === 'photo' ? 'photo' : item.kind === 'voice' ? 'mic' : 'doc'}
-                size={14}
-                color={palette.pine}
-              />}
-              <View style={styles.previewText}>
-                <Text style={styles.previewLabel} numberOfLines={1}>{item.label}</Text>
-                {!!item.detail && <Text style={styles.previewDetail} numberOfLines={1}>{item.detail}</Text>}
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Remove ${item.label}`}
-                hitSlop={6}
-                onPress={() => { tactile('selection'); item.onRemove(); }}
-                style={({ pressed }) => [styles.previewRemove, pressed && styles.pressed]}>
-                <FolioIcon name="close" size={12} color={palette.muted} />
-              </Pressable>
-            </FolioSurface>
+            <PreviewChip key={item.id} item={item} reduceMotion={reduceMotion} />
           ))}
         </View>
       )}
 
-      {trayOpen && hasTray && (
-        <FolioSurface borderRadius={radius.md} tone="card" style={styles.tray}>
-          <View style={styles.trayRow}>
-            {attachment && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={attachment.label}
-                disabled={generating}
-                onPress={() => { tactile('selection'); setTrayOpen(false); attachment.onPress(); }}
-                style={({ pressed }) => [styles.trayItem, attachment.active && styles.trayItemActive, pressed && styles.pressed]}>
-                <FolioIcon name="photo" size={15} color={attachment.active ? palette.pine : palette.ink} />
-                <Text style={[styles.trayLabel, attachment.active && styles.trayLabelActive]}>
-                  Photos
-                </Text>
-              </Pressable>
-            )}
-            {onOpenCamera && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Camera"
-                disabled={generating}
-                onPress={() => { tactile('selection'); setTrayOpen(false); onOpenCamera(); }}
-                style={({ pressed }) => [styles.trayItem, pressed && styles.pressed]}>
-                <FolioIcon name="camera" size={15} color={palette.ink} />
-                <Text style={styles.trayLabel}>Camera</Text>
-              </Pressable>
-            )}
-            {(onImportDocument || onOpenLibrary) && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Documents"
-                disabled={generating}
-                onPress={() => { tactile('selection'); setTrayOpen(false); (onImportDocument ?? onOpenLibrary)?.(); }}
-                style={({ pressed }) => [styles.trayItem, pressed && styles.pressed]}>
-                <FolioIcon name="doc" size={15} color={palette.ink} />
-                <Text style={styles.trayLabel}>Documents</Text>
-              </Pressable>
-            )}
-            {onOpenTools && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Open tools"
-                onPress={() => { tactile('selection'); setTrayOpen(false); onOpenTools(); }}
-                style={({ pressed }) => [styles.trayItem, pressed && styles.pressed]}>
-                <FolioIcon name="tools" size={15} color={palette.ink} />
-                <Text style={styles.trayLabel}>Tools</Text>
-              </Pressable>
-            )}
-            {onVoice && (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={voiceRecording ? 'Stop voice capture' : 'Voice input'}
-                disabled={generating}
-                onPress={() => { tactile('selection'); setTrayOpen(false); onVoice(); }}
-                style={({ pressed }) => [styles.trayItem, voiceRecording && styles.trayItemActive, pressed && styles.pressed]}>
-                <FolioIcon name="mic" size={15} color={voiceRecording ? palette.pine : voiceAvailable ? palette.ink : palette.muted} />
-                <Text style={[styles.trayLabel, voiceRecording && styles.trayLabelActive]}>
-                  {voiceRecording ? 'Stop voice' : 'Voice'}
-                </Text>
-              </Pressable>
-            )}
-          </View>
-        </FolioSurface>
+      {menuAnim.mounted && hasTray && (
+        <Animated.View
+          accessibilityRole="menu"
+          style={[
+            styles.menuAnchor,
+            {
+              opacity: menuAnim.opacity,
+              transform: [{ translateY: menuAnim.translateY }, { scale: menuAnim.scale }],
+            },
+          ]}>
+          <FolioSurface borderRadius={radius.lg} tone="card" interactive style={styles.menuCard}>
+            <View style={styles.menuList}>
+              {menuEntries.map((entry, idx) => (
+                <MenuActionRow
+                  key={entry.key}
+                  entry={entry}
+                  index={idx}
+                  visible={trayOpen}
+                  reduceMotion={reduceMotion}
+                  onClose={closeTray}
+                />
+              ))}
+            </View>
+          </FolioSurface>
+        </Animated.View>
       )}
 
       <View style={styles.composerRow}>
         {hasTray && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={trayOpen ? 'Close actions' : 'Attach or open tools'}
-            accessibilityState={{ expanded: trayOpen }}
-            disabled={generating}
-            onPress={() => { tactile('selection'); setTrayOpen(v => !v); }}
-            style={({ pressed }) => [styles.plusWrap, pressed && styles.pressedFade]}>
-            <FolioSurface borderRadius={22} tone="card" style={[styles.plusBtn, (trayOpen || attachment?.active) && styles.plusBtnActive]}>
-              <FolioIcon
-                name={trayOpen ? 'close' : 'plus'}
-                size={18}
-                color={trayOpen || attachment?.active ? palette.pine : palette.ink}
-                weight="medium"
-              />
-            </FolioSurface>
-          </Pressable>
+          <Animated.View style={{ transform: [{ scale: plusPress.scale }] }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={trayOpen ? 'Close actions' : 'Attach or open tools'}
+              accessibilityState={{ expanded: trayOpen }}
+              disabled={generating}
+              onPressIn={plusPress.onPressIn}
+              onPressOut={plusPress.onPressOut}
+              onPress={() => { tactile('selection'); setTrayOpen(v => !v); }}
+              style={({ pressed }) => [styles.plusWrap, pressed && styles.pressedFade]}>
+              <FolioSurface borderRadius={22} tone="card" interactive grouped style={[styles.plusBtn, (trayOpen || attachment?.active) && styles.plusBtnActive]}>
+                <Animated.View style={{ transform: [{ rotate: plusRotation }] }}>
+                  <FolioIcon
+                    name="plus"
+                    size={18}
+                    color={trayOpen || attachment?.active ? palette.pine : palette.ink}
+                    weight="medium"
+                  />
+                </Animated.View>
+              </FolioSurface>
+            </Pressable>
+          </Animated.View>
         )}
 
-        <FolioSurface borderRadius={radius.xl} tone="card" style={styles.pill}>
+        <FolioSurface borderRadius={radius.xl} tone="card" interactive grouped style={styles.pill}>
           <View style={styles.pillRow}>
             <TextInput
               value={value}
@@ -250,8 +384,8 @@ export function ChatInput({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={voiceRecording ? 'Stop voice input' : 'Voice input'}
-                onPress={() => { tactile('selection'); onVoice(); }}
-                style={({ pressed }) => [styles.toolIconBtn, voiceRecording && styles.trayItemActive, pressed && styles.pressed]}>
+                onPress={() => { tactile('selection'); closeTray(); onVoice(); }}
+                style={({ pressed }) => [styles.toolIconBtn, voiceRecording && styles.toolIconBtnActive, pressed && styles.pressed]}>
                 <FolioIcon name="mic" size={15} color={voiceRecording ? palette.pine : voiceAvailable ? palette.muted : palette.faint} />
               </Pressable>
             )}
@@ -259,38 +393,44 @@ export function ChatInput({
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Quick tools"
-                onPress={() => { tactile('selection'); onOpenTools(); }}
+                onPress={() => { tactile('selection'); closeTray(); onOpenTools(); }}
                 style={({ pressed }) => [styles.toolIconBtn, pressed && styles.pressed]}>
                 <FolioIcon name="sliders" size={15} color={palette.muted} />
               </Pressable>
             )}
-            {generating ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => { tactile('light'); onStop(); }}
-                style={({ pressed }) => [styles.sendBtn, styles.stopBtn, pressed && styles.sendPressed]}
-                accessibilityLabel="Stop generating">
-                <FolioIcon name="stop" size={14} color={palette.paper} />
-              </Pressable>
-            ) : (
-              <Pressable
-                onPress={send}
-                disabled={disabled}
-                accessibilityRole="button"
-                style={({ pressed }) => [
-                  styles.sendBtn,
-                  disabled ? styles.sendDisabled : styles.sendEnabled,
-                  pressed && !disabled && styles.sendPressed,
-                ]}
-                accessibilityLabel="Send message">
-                <FolioIcon
-                  name="arrow-up"
-                  size={16}
-                  color={disabled ? palette.muted : palette.onAccent}
-                  weight="semibold"
-                />
-              </Pressable>
-            )}
+            <Animated.View style={{ transform: [{ scale: sendPress.scale }] }}>
+              {generating ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPressIn={sendPress.onPressIn}
+                  onPressOut={sendPress.onPressOut}
+                  onPress={() => { tactile('light'); onStop(); }}
+                  style={({ pressed }) => [styles.sendBtn, styles.stopBtn, pressed && styles.sendPressed]}
+                  accessibilityLabel="Stop generating">
+                  <FolioIcon name="stop" size={14} color={palette.paper} />
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPressIn={disabled ? undefined : sendPress.onPressIn}
+                  onPressOut={disabled ? undefined : sendPress.onPressOut}
+                  onPress={send}
+                  disabled={disabled}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.sendBtn,
+                    disabled ? styles.sendDisabled : styles.sendEnabled,
+                    pressed && !disabled && styles.sendPressed,
+                  ]}
+                  accessibilityLabel="Send message">
+                  <FolioIcon
+                    name="arrow-up"
+                    size={16}
+                    color={disabled ? palette.muted : palette.onAccent}
+                    weight="semibold"
+                  />
+                </Pressable>
+              )}
+            </Animated.View>
           </View>
         </FolioSurface>
       </View>
@@ -304,30 +444,58 @@ const makeStyles = (palette: Palette) => StyleSheet.create({
     paddingTop: 6,
     paddingBottom: 10,
     backgroundColor: 'transparent',
+    zIndex: 20,
   },
-  tray: {
-    marginBottom: 8,
+  dismissBackdrop: {
+    position: 'absolute',
+    top: -1600,
+    left: -120,
+    right: -120,
+    bottom: -120,
+    zIndex: 25,
+  },
+  menuAnchor: {
+    alignSelf: 'flex-start',
+    width: '100%',
+    maxWidth: 280,
+    marginBottom: 10,
+    zIndex: 35,
+  },
+  menuCard: {
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: palette.line,
+    ...Platform.select({
+      ios: { shadowColor: palette.shadow, shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.9, shadowRadius: 22 },
+      web: { boxShadow: `0 12px 32px ${palette.shadow}` } as object,
+      default: { elevation: 8 },
+    }),
   },
-  trayRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    padding: 8,
+  menuList: {
+    padding: 6,
+    gap: 2,
   },
-  trayItem: {
+  menuRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    minHeight: 36,
-    paddingHorizontal: 12,
-    borderRadius: radius.sm,
-    backgroundColor: palette.paperDeep,
+    gap: 11,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    borderRadius: radius.md,
   },
-  trayItemActive: { backgroundColor: palette.mintSoft },
-  trayLabel: { color: palette.ink, fontSize: 13.5, fontWeight: '500' },
-  trayLabelActive: { color: palette.pine, fontWeight: '600' },
+  menuRowActive: { backgroundColor: palette.mintSoft },
+  menuIconWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: palette.paperDeep,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuIconWrapActive: { backgroundColor: palette.card },
+  menuTextWrap: { flex: 1 },
+  menuLabel: { color: palette.ink, fontSize: 14, fontWeight: '600' },
+  menuLabelActive: { color: palette.pine },
+  menuHint: { color: palette.muted, fontSize: 11.5, marginTop: 1 },
 
   previewRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
   previewChip: {
@@ -349,6 +517,7 @@ const makeStyles = (palette: Palette) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 8,
+    zIndex: 30,
   },
   plusWrap: { borderRadius: 22, marginBottom: 1 },
   plusBtn: {
@@ -395,8 +564,10 @@ const makeStyles = (palette: Palette) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  attachmentStatus: { color: palette.muted, fontSize: 12, paddingHorizontal: 10, paddingBottom: 6 },
-  previewImage: { width: 28, height: 28, borderRadius: 5 },
+  toolIconBtnActive: { backgroundColor: palette.mintSoft },
+  statusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, paddingBottom: 6 },
+  attachmentStatus: { color: palette.muted, fontSize: 12 },
+  statusCancel: { color: palette.pine, fontSize: 12, fontWeight: '600' },
   sendBtn: {
     width: 36,
     height: 36,
