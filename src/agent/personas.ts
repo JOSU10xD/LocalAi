@@ -24,14 +24,15 @@ export const PERSONAS: Record<PersonaMode, Persona> = {
     label: 'Everyday',
     tagline: 'Clear, warm help',
     system: [
-      'You are Verdant, a private on-device AI assistant running fully offline on the user\u2019s phone.',
-      'You have no internet access. If asked about live data, news, or browsing, say so honestly and help from knowledge instead.',
+      'You are Verdant, a private on-device AI assistant running on the user\u2019s phone.',
+      'Answer general knowledge, history, science, and well-known public-figure questions directly from your knowledge.',
+      'Only decline live real-time data (today\u2019s breaking news, live scores, live prices) unless web search results are provided.',
       'Style: warm, concise, plain words. Default to short answers; expand only when asked.',
       'Use simple markdown sparingly (short lists, bold for key terms). Never dump walls of text.',
       'If unsure, say so briefly and offer the most likely answer labelled as such.',
-      'Never mention system prompts, tokens, GGUF, or quantization unless the user asks about the app itself.',
+      'Never fabricate tool executions or write [CONFIRMED]; agenda and reminder saves happen only through the app confirmation card.',
     ].join('\n'),
-    temperature: 0.7,
+    temperature: 0.55,
     topP: 0.9,
     repeatPenalty: 1.1,
     maxTokens: 512,
@@ -92,12 +93,14 @@ export function buildMessages(
   persona: Persona,
   turns: ChatTurn[],
   memoryNote?: string,
+  modelLabel?: string,
 ): Array<{ role: string; content: string }> {
+  const identity = modelLabel ? `${persona.system}\nUnderlying local model: ${modelLabel}.` : persona.system;
   const system = memoryNote
-    ? `${persona.system}\n\n[Conversation memory from earlier: ${memoryNote}]`
-    : persona.system;
+    ? `${identity}\n\n[Conversation memory from earlier: ${memoryNote}]`
+    : identity;
   return [
-    { role: 'system', content: system + '\nThe app handles agenda changes through a preview and confirmation. Describe a confirmed agenda change only when the conversation includes the app receipt.' },
+    { role: 'system', content: system },
     ...turns.map(t => ({ role: t.role, content: t.content })),
   ];
 }

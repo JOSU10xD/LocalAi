@@ -878,7 +878,7 @@ private final class VerdantMaterialView: UIView {
       let glass = UIGlassEffect(style: .regular)
       glass.isInteractive = interactive
       if intensity == "overlay", let tint = glassTint {
-        glass.tintColor = tint.withAlphaComponent(isDark ? 0.22 : 0.30)
+        glass.tintColor = tint.withAlphaComponent(isDark ? 0.56 : 0.70)
       } else {
         glass.tintColor = nil
       }

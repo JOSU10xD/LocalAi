@@ -49,8 +49,8 @@ export function resolveSurfaceOpacity(
   if (effective === 'solid') return 1;
   if (tone === 'content') return dark ? 0.94 : 0.96;
   if (intensity === 'overlay') {
-    if (effective === 'frosted') return dark ? 0.84 : 0.86;
-    return dark ? 0.74 : 0.78;
+    if (effective === 'frosted') return dark ? 0.88 : 0.90;
+    return dark ? 0.80 : 0.84;
   }
   if (effective === 'frosted') return dark ? 0.74 : 0.78;
   return dark ? 0.36 : 0.42;
@@ -123,11 +123,12 @@ export function FolioSurface({
 
   const glassBorderOverride: ViewStyle | undefined = effective === 'glass'
     ? {
+      borderWidth: StyleSheet.hairlineWidth,
       borderColor: dark ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.86)',
       borderTopColor: dark ? 'rgba(255,255,255,0.38)' : 'rgba(255,255,255,0.96)',
     }
     : effective === 'frosted'
-      ? { borderColor: rgba(palette.line, 0.9) }
+      ? { borderWidth: StyleSheet.hairlineWidth, borderColor: rgba(palette.line, 0.9) }
       : undefined;
 
   return (
