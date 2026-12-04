@@ -74,8 +74,40 @@ android {
     // (Applied via manifest android:largeHeap, kept here as documentation.)
 }
 
+repositories {
+    maven {
+        url = uri("https://jitpack.io")
+        content { includeModule("cz.adaptech.tesseract4android", "tesseract4android") }
+    }
+}
+
+def ocrAssets = layout.buildDirectory.dir("generated/verdantOcr")
+def ocrData = ocrAssets.map { it.file("tessdata/eng.traineddata") }
+def prepareOfflineOcr = tasks.register("prepareOfflineOcr") {
+    def revision = "65727574dfcd264acbb0c3e07860e4e9e9b22185"
+    def expected = "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+    inputs.property("tessdataRevision", revision)
+    inputs.property("tessdataSha256", expected)
+    outputs.file(ocrData)
+    doLast {
+        def target = ocrData.get().asFile
+        target.parentFile.mkdirs()
+        def source = new URI("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/${revision}/eng.traineddata").toURL()
+        def connection = source.openConnection()
+        connection.connectTimeout = 15000
+        connection.readTimeout = 30000
+        byte[] data = connection.inputStream.withCloseable { it.readNBytes(4113089) }
+        def sha = java.security.MessageDigest.getInstance("SHA-256").digest(data).encodeHex().toString()
+        if (data.length != 4113088 || sha != expected) throw new GradleException("English OCR data failed its integrity check.")
+        target.bytes = data
+    }
+}
+android.sourceSets.main.assets.srcDir(ocrAssets)
+tasks.named("preBuild").configure { dependsOn(prepareOfflineOcr) }
+
 dependencies {
     implementation("com.facebook.react:react-android")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
 
     if (hermesEnabled.toBoolean()) {
         implementation("com.facebook.react:hermes-android")

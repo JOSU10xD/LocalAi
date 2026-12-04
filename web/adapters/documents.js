@@ -10,18 +10,35 @@ async function stageNote(text, title) {
   };
 }
 
-async function pickDocument() {
+function chooseFile(accept, capture) {
   const picker = document.createElement('input');
   picker.type = 'file';
-  picker.accept = '.txt,.md,.markdown';
-  const file = await new Promise(resolve => {
-    picker.onchange = () => resolve(picker.files?.[0]);
-    picker.oncancel = () => resolve(null);
+  picker.accept = accept;
+  if (capture) picker.setAttribute('capture', 'environment');
+  picker.hidden = true;
+  document.body.append(picker);
+  return new Promise(resolve => {
+    const finish = file => { picker.remove(); resolve(file); };
+    picker.onchange = () => finish(picker.files?.[0]);
+    picker.oncancel = () => finish(null);
     picker.click();
   });
+}
+
+async function pickDocument() {
+  const file = await chooseFile('.txt,.md,.markdown');
   if (!file) return null;
   if (file.size > 5 * 1024 * 1024) throw new Error('Select a text file smaller than 5 MiB.');
   return stageNote(await file.text(), file.name);
+}
+
+async function pickPhoto(camera = false) {
+  const file = await chooseFile('image/*', camera);
+  if (!file) return null;
+  if (!file.type.startsWith('image/') || file.size > 12 * 1024 * 1024) {
+    throw new Error('Select an image smaller than 12 MiB.');
+  }
+  return URL.createObjectURL(file);
 }
 
 async function unavailable() { throw new Error('Live URL refresh and PDF/OCR import require the native app.'); }
@@ -32,10 +49,14 @@ const media = {
   fetchDocument: unavailable,
   fetchImdIndex: unavailable,
   samplePhoto: async () => ({ accent: '#325344', secondary: '#715235' }),
+  pickVisionPhoto: () => pickPhoto(),
+  captureVisionPhoto: () => pickPhoto(true),
+  stageVisionPhoto: unavailable,
+  deviceMemoryMegabytes: async () => new URLSearchParams(location.search).get('memory') === '0' ? 0 : 8192,
 };
 
 export function mediaModule() { return media; }
-export async function removeVisionPhoto() {}
+export async function removeVisionPhoto(path) { if (path.startsWith('blob:')) URL.revokeObjectURL(path); }
 export async function recoverDocumentFiles() {}
 
 export function nativeDocumentAdapter() {

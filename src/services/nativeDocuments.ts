@@ -11,6 +11,8 @@ export type MediaModule = {
   fetchImdIndex(): Promise<string>;
   samplePhoto(): Promise<string | { accent: string; secondary?: string } | null>;
   pickVisionPhoto?(): Promise<string | null>;
+  captureVisionPhoto?(): Promise<string | null>;
+  stageVisionPhoto?(path: string, title: string): Promise<StagedDocument>;
   deviceMemoryMegabytes?(): Promise<number>;
   stageNote?(text: string, title: string): Promise<StagedDocument>;
   fetchConditional?(url: string, validators: DocumentValidators | null): Promise<ConditionalDocument>;

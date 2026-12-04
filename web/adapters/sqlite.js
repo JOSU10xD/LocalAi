@@ -1,9 +1,18 @@
+/* eslint-env browser */
 import sqlite3InitModule from '@sqlite.org/sqlite-wasm';
 
 let preview;
 
 export function initializePreviewDatabase() {
-  preview ??= sqlite3InitModule();
+  if (!preview) {
+    window.sqlite3ApiConfig = {
+      // The preview opens an in-memory database and has no OPFS backing store.
+      warn(message, ...details) {
+        if (message !== 'Ignoring inability to install OPFS sqlite3_vfs:') console.warn(message, ...details);
+      },
+    };
+    preview = sqlite3InitModule();
+  }
   return preview.then(module => { sqlite = module; });
 }
 

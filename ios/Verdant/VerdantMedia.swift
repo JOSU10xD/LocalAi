@@ -4,6 +4,7 @@ import ImageIO
 import PDFKit
 import PhotosUI
 import React
+import AVFoundation
 import UIKit
 import UniformTypeIdentifiers
 import Vision
@@ -128,9 +129,120 @@ private final class DocumentRequest: NSObject, URLSessionDataDelegate {
 }
 
 @objc(VerdantMedia)
-final class VerdantMedia: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate {
+final class VerdantMedia: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate,
+    UIImagePickerControllerDelegate, UINavigationControllerDelegate, AVSpeechSynthesizerDelegate {
   private var documentCompletion: ((URL?) -> Void)?
   private var photoCompletion: ((PHPickerResult?) -> Void)?
+  private var cameraCompletion: ((UIImage?) -> Void)?
+  private let speech = AVSpeechSynthesizer()
+  private var utterance: AVSpeechUtterance?
+  private var speechCompletion: RCTPromiseResolveBlock?
+  private var recorder: AVAudioRecorder?
+
+  private func localVoice() -> AVSpeechSynthesisVoice? {
+    let compact = AVSpeechSynthesisVoice.speechVoices().filter { $0.quality == .default && $0.identifier.hasPrefix("com.apple.") }
+    let language = Locale.preferredLanguages.first ?? "en"
+    return compact.first { $0.language == language }
+      ?? compact.first { $0.language.split(separator: "-").first == language.split(separator: "-").first }
+      ?? compact.first { $0.language == "en-US" }
+  }
+
+  @objc(hasOfflineVoice:reject:)
+  func hasOfflineVoice(_ resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    DispatchQueue.main.async { resolve(self.localVoice() != nil) }
+  }
+
+  @objc(speakOffline:resolve:reject:)
+  func speakOffline(_ text: String, resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      self.endSpeech()
+      guard self.recorder == nil, let voice = self.localVoice() else { resolve(false); return }
+      let item = AVSpeechUtterance(string: text)
+      item.voice = voice
+      self.speech.usesApplicationAudioSession = false
+      self.speech.delegate = self
+      self.utterance = item
+      self.speechCompletion = resolve
+      self.speech.speak(item)
+    }
+  }
+
+  private func endSpeech() {
+    let completion = speechCompletion
+    speechCompletion = nil
+    utterance = nil
+    speech.stopSpeaking(at: .immediate)
+    completion?(false)
+  }
+
+  @objc func stopOfflineSpeech() {
+    DispatchQueue.main.async { self.endSpeech() }
+  }
+
+  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish item: AVSpeechUtterance) {
+    settleSpeech(item, completed: true)
+  }
+
+  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel item: AVSpeechUtterance) {
+    settleSpeech(item, completed: false)
+  }
+
+  private func settleSpeech(_ item: AVSpeechUtterance, completed: Bool) {
+    DispatchQueue.main.async {
+      guard self.utterance === item else { return }
+      let completion = self.speechCompletion
+      self.utterance = nil
+      self.speechCompletion = nil
+      completion?(completed)
+    }
+  }
+
+  @objc(startVoiceRecording:reject:)
+  func startVoiceRecording(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    AVAudioSession.sharedInstance().requestRecordPermission { granted in
+      DispatchQueue.main.async {
+        guard granted else { reject("microphone", "Microphone permission is required for offline transcription.", nil); return }
+        guard self.recorder == nil else { reject("recording", "Already recording.", nil); return }
+        self.endSpeech()
+        let session = AVAudioSession.sharedInstance()
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("verdant-recording-\(UUID().uuidString).wav")
+        do {
+          try session.setCategory(.record, mode: .measurement)
+          try session.setActive(true)
+          let recording = try AVAudioRecorder(url: path, settings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16000,
+            AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsFloatKey: false,
+          ])
+          guard recording.record(forDuration: 60) else { throw mediaError("Could not start the microphone.") }
+          self.recorder = recording
+          resolve(nil)
+        } catch {
+          self.restoreAudioSession()
+          try? FileManager.default.removeItem(at: path)
+          reject("recording", error.localizedDescription, error)
+        }
+      }
+    }
+  }
+
+  private func restoreAudioSession() {
+    let session = AVAudioSession.sharedInstance()
+    try? session.setActive(false, options: .notifyOthersOnDeactivation)
+    try? session.setCategory(.ambient)
+  }
+
+  @objc(finishVoiceRecording:resolve:reject:)
+  func finishVoiceRecording(_ discard: Bool, resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard let recording = self.recorder else { resolve(nil); return }
+      self.recorder = nil
+      recording.stop()
+      self.restoreAudioSession()
+      if discard { try? FileManager.default.removeItem(at: recording.url) }
+      resolve(discard ? nil : recording.url.path)
+    }
+  }
 
   @objc static func requiresMainQueueSetup() -> Bool { false }
 
@@ -228,16 +340,83 @@ final class VerdantMedia: NSObject, UIDocumentPickerDelegate, PHPickerViewContro
     pickPhoto(reject: reject) { result in
       guard let provider = result?.itemProvider else { resolve(nil); return }
       provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, _ in
-        guard let url = url, let image = self.thumbnail(url, size: 1024),
-              let jpeg = UIImage(cgImage: image).jpegData(compressionQuality: 0.84) else {
+        guard let url = url, let image = self.thumbnail(url, size: 1536) else {
           reject("vision_photo", "This photo could not be prepared.", nil); return
         }
         do {
-          let file = FileManager.default.temporaryDirectory.appendingPathComponent("verdant-vision-\(UUID().uuidString).jpg")
-          try jpeg.write(to: file, options: .atomic)
-          resolve(file.path)
+          resolve(try self.saveVisionPhoto(UIImage(cgImage: image)))
         } catch { reject("vision_photo", error.localizedDescription, error) }
       }
+    }
+  }
+
+  private func saveVisionPhoto(_ image: UIImage) throws -> String {
+    guard let jpeg = image.jpegData(compressionQuality: 0.84) else { throw mediaError("This photo could not be prepared.") }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("verdant-vision-\(UUID().uuidString).jpg")
+    try jpeg.write(to: file, options: .atomic)
+    return file.path
+  }
+
+  @objc(captureVisionPhoto:reject:)
+  func captureVisionPhoto(_ resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.main.async {
+      guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+        reject("camera", "A camera is unavailable on this device.", nil); return
+      }
+      AVCaptureDevice.requestAccess(for: .video) { granted in
+        DispatchQueue.main.async {
+          guard granted else { reject("camera", "Allow camera access in Settings to take a photo.", nil); return }
+          guard self.cameraCompletion == nil, let view = self.presenter() else {
+            reject("camera", "Could not open the camera.", nil); return
+          }
+          self.cameraCompletion = { image in
+            guard let image = image else { resolve(nil); return }
+            let scale = min(1, 1536 / max(image.size.width, image.size.height))
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let thumbnail = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+              image.draw(in: CGRect(origin: .zero, size: size))
+            }
+            do { resolve(try self.saveVisionPhoto(thumbnail)) }
+            catch { reject("camera", error.localizedDescription, error) }
+          }
+          let picker = UIImagePickerController()
+          picker.sourceType = .camera
+          picker.delegate = self
+          view.present(picker, animated: true)
+        }
+      }
+    }
+  }
+
+  func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+    finishCamera(picker, image: nil)
+  }
+
+  func imagePickerController(_ picker: UIImagePickerController,
+      didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+    finishCamera(picker, image: info[.originalImage] as? UIImage)
+  }
+
+  private func finishCamera(_ picker: UIImagePickerController, image: UIImage?) {
+    let completion = cameraCompletion
+    cameraCompletion = nil
+    picker.dismiss(animated: true) { completion?(image) }
+  }
+
+  @objc(stageVisionPhoto:title:resolve:reject:)
+  func stageVisionPhoto(_ path: String, title: String, resolve: @escaping RCTPromiseResolveBlock,
+      reject: @escaping RCTPromiseRejectBlock) {
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        let photo = URL(fileURLWithPath: path)
+        guard photo.deletingLastPathComponent().standardizedFileURL.path == FileManager.default.temporaryDirectory.standardizedFileURL.path,
+              photo.lastPathComponent.range(of: #"^verdant-vision-[a-fA-F0-9-]+\.jpg$"#, options: .regularExpression) != nil else {
+          throw mediaError("Choose a local attachment.")
+        }
+        resolve(try self.stage(Data(contentsOf: photo, options: .mappedIfSafe), title: title, mime: nil))
+      } catch { reject("photo_ocr", error.localizedDescription, error) }
     }
   }
 

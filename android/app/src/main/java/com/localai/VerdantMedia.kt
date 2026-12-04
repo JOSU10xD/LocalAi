@@ -5,25 +5,30 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.content.ClipData
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.pdf.PdfRenderer
+import android.media.ExifInterface
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
 import android.provider.OpenableColumns
+import android.provider.MediaStore
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.PathInterpolator
 import androidx.core.graphics.PathParser
+import androidx.core.content.FileProvider
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.BaseActivityEventListener
@@ -36,6 +41,7 @@ import com.facebook.react.uimanager.SimpleViewManager
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.ViewManager
 import com.facebook.react.uimanager.annotations.ReactProp
+import com.googlecode.tesseract.android.TessBaseAPI
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -59,6 +65,7 @@ private const val MAX_BYTES = 5 * 1024 * 1024
 private const val CHOOSE_DOCUMENT = 18412
 private const val CHOOSE_PHOTO = 18413
 private const val CHOOSE_VISION_PHOTO = 18414
+private const val CAPTURE_VISION_PHOTO = 18415
 private const val IMD_INDEX = "https://mausam.imd.gov.in/responsive/all_india_forcast_bulletin.php"
 
 class VerdantMediaPackage : ReactPackage {
@@ -73,6 +80,8 @@ private class VerdantMedia(private val context: ReactApplicationContext) : React
   private var documentPicker: Promise? = null
   private var photoPicker: Promise? = null
   private var visionPicker: Promise? = null
+  private var cameraFile: File? = null
+  private val voice = VerdantVoice(context)
   private var activeWaveView: ThemeWaveOverlayView? = null
 
   private val publicClient = OkHttpClient.Builder()
@@ -91,29 +100,35 @@ private class VerdantMedia(private val context: ReactApplicationContext) : React
   init {
     context.addActivityEventListener(object : BaseActivityEventListener() {
       override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == CHOOSE_VISION_PHOTO) {
+        if (requestCode == CHOOSE_VISION_PHOTO || requestCode == CAPTURE_VISION_PHOTO) {
           val promise = visionPicker ?: return
           visionPicker = null
+          val capture = cameraFile
+          cameraFile = null
           val uri = data?.data
-          if (resultCode != Activity.RESULT_OK || uri == null) { promise.resolve(null); return }
+          if (resultCode != Activity.RESULT_OK || (capture == null && uri == null)) {
+            capture?.delete()
+            promise.resolve(null)
+            return
+          }
           worker.execute {
             try {
-              val resolver = context.contentResolver
-              val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-              resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-              val dim = maxOf(bounds.outWidth, bounds.outHeight)
-              require(dim > 0) { "This photo could not be prepared." }
-              bounds.inJustDecodeBounds = false
-              bounds.inSampleSize = 1
-              while (dim / bounds.inSampleSize > 1024) bounds.inSampleSize *= 2
-              val bmp = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                ?: error("This photo could not be prepared.")
+              val bmp = decodePhoto {
+                capture?.inputStream() ?: context.contentResolver.openInputStream(requireNotNull(uri))
+              }
+              val out = File(context.cacheDir, "verdant-vision-${UUID.randomUUID()}.jpg")
               try {
-                val out = File(context.cacheDir, "verdant-vision-${UUID.randomUUID()}.jpg")
-                out.outputStream().use { stream -> bmp.compress(Bitmap.CompressFormat.JPEG, 84, stream) }
+                out.outputStream().use { stream -> check(bmp.compress(Bitmap.CompressFormat.JPEG, 84, stream)) }
                 promise.resolve(out.absolutePath)
+              } catch (error: Exception) {
+                out.delete()
+                throw error
               } finally { bmp.recycle() }
-            } catch (failure: Exception) { promise.reject("vision_photo", failure.message, failure) }
+            } catch (failure: Exception) {
+              promise.reject("vision_photo", failure.message, failure)
+            } finally {
+              capture?.delete()
+            }
           }
           return
         }
@@ -174,6 +189,26 @@ private class VerdantMedia(private val context: ReactApplicationContext) : React
   }
 
   override fun getName() = "VerdantMedia"
+
+  override fun invalidate() {
+    voice.close()
+    super.invalidate()
+  }
+
+  @ReactMethod
+  fun hasOfflineVoice(promise: Promise) = voice.hasVoice(promise)
+
+  @ReactMethod
+  fun speakOffline(text: String, promise: Promise) = voice.speak(text, promise)
+
+  @ReactMethod
+  fun stopOfflineSpeech() = voice.stopSpeech()
+
+  @ReactMethod
+  fun startVoiceRecording(promise: Promise) = voice.startRecording(promise)
+
+  @ReactMethod
+  fun finishVoiceRecording(discard: Boolean, promise: Promise) = voice.finishRecording(discard, promise)
 
   @ReactMethod
   fun deviceMemoryMegabytes(promise: Promise) {
@@ -295,6 +330,77 @@ private class VerdantMedia(private val context: ReactApplicationContext) : React
   }
 
   @ReactMethod
+  fun captureVisionPhoto(promise: Promise) {
+    val activity = reactApplicationContext.currentActivity
+    if (activity == null || visionPicker != null) {
+      promise.reject("camera", "The camera is unavailable.")
+      return
+    }
+    try {
+      val directory = File(context.cacheDir, "camera")
+      check(directory.isDirectory || directory.mkdirs())
+      val target = File.createTempFile("verdant-camera-", ".jpg", directory)
+      cameraFile = target
+      visionPicker = promise
+      val uri = FileProvider.getUriForFile(context, "${context.packageName}.camera", target)
+      val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+        .putExtra(MediaStore.EXTRA_OUTPUT, uri)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        .apply { clipData = ClipData.newRawUri("Camera photo", uri) }
+      activity.startActivityForResult(intent, CAPTURE_VISION_PHOTO)
+    } catch (failure: Exception) {
+      cameraFile?.delete()
+      cameraFile = null
+      visionPicker = null
+      promise.reject("camera", "Could not open a camera app.", failure)
+    }
+  }
+
+  private fun decodePhoto(open: () -> InputStream?): Bitmap {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    open()?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    val dimension = maxOf(bounds.outWidth, bounds.outHeight)
+    require(dimension > 0) { "This photo could not be prepared." }
+    var sample = 1
+    while (dimension / sample > 1536) sample *= 2
+    val orientation = runCatching {
+      open()?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
+    }.getOrNull()
+    val bitmap = open()?.use {
+      BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+    } ?: error("This photo could not be decoded.")
+    val matrix = Matrix().apply {
+      when (orientation) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> { postScale(-1f, 1f); postRotate(270f) }
+        ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+        ExifInterface.ORIENTATION_TRANSVERSE -> { postScale(-1f, 1f); postRotate(90f) }
+        ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+        else -> return bitmap
+      }
+    }
+    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+      .also { if (it !== bitmap) bitmap.recycle() }
+  }
+
+  @ReactMethod
+  fun stageVisionPhoto(path: String, title: String, promise: Promise) {
+    worker.execute {
+      try {
+        val photo = File(path).canonicalFile
+        require(photo.parentFile == context.cacheDir.canonicalFile &&
+          photo.name.matches(Regex("verdant-vision-[a-fA-F0-9-]+\\.jpg"))) { "Choose a local attachment." }
+        val bytes = photo.inputStream().use { bounded(it) }
+        promise.resolve(stage(bytes, title, "image/jpeg"))
+      } catch (failure: Exception) {
+        promise.reject("photo_ocr", failure.message, failure)
+      }
+    }
+  }
+
+  @ReactMethod
   fun samplePhoto(promise: Promise) {
     val activity = reactApplicationContext.currentActivity
     if (activity == null || photoPicker != null) {
@@ -322,7 +428,8 @@ private class VerdantMedia(private val context: ReactApplicationContext) : React
     documentPicker = promise
     try {
       val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-        .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "text/markdown", "application/pdf", "application/octet-stream"))
+        .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "text/markdown", "application/pdf", "image/*", "application/octet-stream"))
+        .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
       activity.startActivityForResult(intent, CHOOSE_DOCUMENT)
     } catch (failure: Exception) {
       documentPicker = null
@@ -418,20 +525,37 @@ private class VerdantMedia(private val context: ReactApplicationContext) : React
         pages.pushMap(Arguments.createMap().apply { putString("locator", locator); putString("text", text) })
       }
       if (bytes.size >= 5 && bytes.copyOf(5).decodeToString() == "%PDF-") {
-        require(Build.VERSION.SDK_INT >= 35) { "PDF text extraction requires Android 15. TXT and Markdown are available." }
         val descriptor = ParcelFileDescriptor.open(staged, ParcelFileDescriptor.MODE_READ_ONLY)
         val renderer = try { PdfRenderer(descriptor) } catch (failure: Exception) { descriptor.close(); throw failure }
         renderer.use {
           var budget = 400000
+          var scannedPages = 0
           for (index in 0 until minOf(it.pageCount, 120)) {
             val text = it.openPage(index).use { page ->
-              page.textContents.asSequence().map { item -> item.text }.joinToString("\n").take(budget)
-            }
+              val extracted = if (Build.VERSION.SDK_INT >= 35) {
+                page.textContents.asSequence().map { item -> item.text }.joinToString("\n")
+              } else ""
+              if (extracted.isNotBlank() || scannedPages >= 8) extracted else {
+                scannedPages++
+                val scale = 1440f / maxOf(page.width, page.height)
+                val bitmap = Bitmap.createBitmap(maxOf(1, (page.width * scale).toInt()),
+                  maxOf(1, (page.height * scale).toInt()), Bitmap.Config.ARGB_8888)
+                try {
+                  bitmap.eraseColor(Color.WHITE)
+                  page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                  recognize(bitmap)
+                } finally { bitmap.recycle() }
+              }
+            }.take(budget)
             budget -= text.length
             add("Page ${index + 1}", text)
             if (budget == 0) break
           }
         }
+      } else if (mime?.startsWith("image/") == true) {
+        val bitmap = decodePhoto { bytes.inputStream() }
+        try { add("Image text", recognize(bitmap).take(400000)) }
+        finally { bitmap.recycle() }
       } else {
         val known = title.substringAfterLast('.', "").lowercase() in listOf("txt", "md", "markdown")
         require(mime != "text/html" && (known || mime == "text/plain" || mime == "text/markdown")) {
@@ -449,6 +573,27 @@ private class VerdantMedia(private val context: ReactApplicationContext) : React
       staged.delete()
       throw failure
     }
+  }
+
+  private fun recognize(bitmap: Bitmap): String {
+    val directory = File(context.noBackupFilesDir, "ocr")
+    val trained = File(directory, "tessdata/eng.traineddata")
+    if (trained.length() != 4113088L) {
+      check(trained.parentFile!!.isDirectory || trained.parentFile!!.mkdirs())
+      val staged = File(trained.parentFile, "eng.traineddata.partial")
+      try {
+        context.assets.open("tessdata/eng.traineddata").use { source ->
+          staged.outputStream().use { source.copyTo(it) }
+        }
+        check(staged.length() == 4113088L && staged.renameTo(trained)) { "Could not prepare the bundled OCR data." }
+      } finally { staged.delete() }
+    }
+    val recognizer = TessBaseAPI()
+    return try {
+      check(recognizer.init(directory.absolutePath, "eng", TessBaseAPI.OEM_LSTM_ONLY)) { "Could not start local English OCR." }
+      recognizer.setImage(bitmap)
+      recognizer.getUTF8Text().orEmpty()
+    } finally { recognizer.recycle() }
   }
 }
 

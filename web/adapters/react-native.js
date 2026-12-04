@@ -1,4 +1,12 @@
+import { Animated as WebAnimated } from 'react-native-web';
 export * from 'react-native-web';
+
+export const PermissionsAndroid = undefined;
+export const Animated = {
+  ...WebAnimated,
+  timing: (value, config) => WebAnimated.timing(value, { ...config, useNativeDriver: false }),
+  spring: (value, config) => WebAnimated.spring(value, { ...config, useNativeDriver: false }),
+};
 
 export function requireNativeComponent() {
   return () => null;

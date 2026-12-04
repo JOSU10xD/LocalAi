@@ -28,6 +28,10 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to your Metro development server on the local network.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo to attach to your local chat.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record a short clip for offline transcription.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 	  <!-- Do not change NSAllowsArbitraryLoads to true, or you will risk app rejection! -->

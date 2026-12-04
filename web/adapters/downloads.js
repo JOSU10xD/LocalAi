@@ -10,13 +10,13 @@ export async function partialDownloadBytes(asset) { return partials.get(asset.fi
 export async function deleteModel(file) { installed.delete(file); partials.delete(file); }
 export function pauseDownload() { if (control) control.stop = 'paused'; }
 export async function cancelDownload(asset) {
-  if (control) control.stop = 'cancelled';
+  if (control && (!asset || control.fileName === asset.fileName)) control.stop = 'cancelled';
   if (asset) partials.delete(asset.fileName);
 }
 
 export async function downloadModel(asset, onProgress, onVerifying) {
   if (control) throw new Error('A simulated download is already running.');
-  const run = {};
+  const run = { fileName: asset.fileName };
   control = run;
   try {
     const initial = partials.get(asset.fileName) ?? 0;

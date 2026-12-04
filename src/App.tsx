@@ -17,7 +17,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AgentOrchestrator } from './agent/orchestrator';
-import { AVAILABLE_MODELS, DEFAULT_MODEL, getModelById } from './models';
+import { ALL_KNOWN_MODELS, DEFAULT_MODEL, getModelById, hasSharedProjector } from './models';
 import { llamaEngine } from './services/llama';
 import {
   cancelDownload,
@@ -35,7 +35,7 @@ import { SetupScreen } from './screens/SetupScreen';
 import { ChatScreen } from './screens/ChatScreen';
 import type { DocumentLibrary } from './services/documents';
 import type { MemoryStore } from './services/memoryStore';
-import { ModelRow, ModelSheet } from './components/ModelSheet';
+import { ModelCatalogPicker, ModelSheet } from './components/ModelSheet';
 import { AtmosphericBackground } from './components/AtmosphericBackground';
 import { VerdantMark } from './components/VerdantMark';
 
@@ -65,6 +65,7 @@ function AppBody({ fixture }: { fixture: boolean }) {
   const [speed, setSpeed] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [installedIds, setInstalledIds] = useState<Set<string>>(() => new Set());
   const [reattachDownload, setReattachDownload] = useState(false);
   const modelOperation = useRef(false);
   const lastTick = useRef({ t: 0, bytes: 0 });
@@ -108,7 +109,15 @@ function AppBody({ fixture }: { fixture: boolean }) {
         Alert.alert('Chat import needs attention', 'Legacy data is still on this device. Verdant will try the import again on restart.');
       }
       if (fixture) setBoot('chat');
-      else await showModel(saved.modelId ?? DEFAULT_MODEL.id, false);
+      else {
+        let id = saved.modelId ?? DEFAULT_MODEL.id;
+        if (id === 'qwen35-08b' && !(await modelExists(getModelById(id))).exists
+          && (await modelExists(getModelById('qwen35-08b-q4-0'))).exists) {
+          id = 'qwen35-08b-q4-0';
+          await saveModelId(id);
+        }
+        if (active) await showModel(id, false);
+      }
     }
     restore().catch(() => {
       if (active) setBoot('storageError');
@@ -117,6 +126,16 @@ function AppBody({ fixture }: { fixture: boolean }) {
       active = false;
     };
   }, [apply, bootAttempt, fixture, orchestrator, showModel]);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    let active = true;
+    Promise.all(ALL_KNOWN_MODELS.map(async info => {
+      const { exists } = await modelExists(info).catch(() => ({ exists: false }));
+      return exists ? info.id : '';
+    })).then(ids => { if (active) setInstalledIds(new Set(ids.filter(Boolean))); });
+    return () => { active = false; };
+  }, [pickerOpen, modelPath]);
 
   useEffect(() => {
     if (!agenda) return;
@@ -236,7 +255,7 @@ function AppBody({ fixture }: { fixture: boolean }) {
       await llamaEngine.release();
       const selected = getModelById(modelId);
       await deleteModel(selected.fileName);
-      if (selected.projector) await deleteModel(selected.projector.fileName);
+      if (selected.projector && !hasSharedProjector(selected)) await deleteModel(selected.projector.fileName);
       await showModel(modelId);
     } catch (e) {
       await showModel(modelId);
@@ -315,19 +334,18 @@ function AppBody({ fixture }: { fixture: boolean }) {
           open={pickerOpen}
           onClose={() => setPickerOpen(false)}
           title="On-device models"
-          description="Larger models handle complex reasoning; smaller models respond faster on older phones.">
-          {AVAILABLE_MODELS.map(m => (
-            <ModelRow
-              key={m.id}
-              name={m.label + ' · ' + m.sizeLabel}
-              meta={m.description}
-              active={m.id === modelId}
-              onPress={() => {
-                setPickerOpen(false);
-                switchModel(m.id);
-              }}
-            />
-          ))}
+          description="MiniCPM is the compatibility default. Qwen3.5 0.8B is the lightweight option.">
+          <ModelCatalogPicker
+            selectedId={modelId}
+            installedIds={new Set([...installedIds, ...(modelPath ? [modelId] : [])])}
+            downloadingId={phase === 'downloading' ? modelId : undefined}
+            downloadProgress={phase === 'downloading' ? progress.fraction : undefined}
+            onSelect={id => {
+              setPickerOpen(false);
+              if (id === modelId) startDownload();
+              else switchModel(id);
+            }}
+          />
         </ModelSheet>
       </View>
     </SafeAreaProvider>
