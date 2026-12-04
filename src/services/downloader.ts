@@ -16,7 +16,7 @@ export interface DownloadProgress {
 }
 
 function modelFilePath(dirs: { DocumentDir: string }, fileName: string): string {
-  if (!/^[a-z0-9][a-z0-9_.-]*\.gguf$/i.test(fileName)) throw new Error('Invalid model filename.');
+  if (!/^[a-z0-9][a-z0-9_.-]*\.(?:gguf|bin)$/i.test(fileName)) throw new Error('Invalid model filename.');
   return `${dirs.DocumentDir}/models/${fileName}`;
 }
 
@@ -88,7 +88,8 @@ export async function deleteModel(fileName: string): Promise<void> {
   await discardTransfer(nativeTransfer(), path);
 }
 
-let activeJob: (DownloadControl & { fileName: string }) | null = null;
+type AssetDownload = DownloadControl & { fileName: string };
+let activeJob: AssetDownload | null = null;
 
 export function pauseDownload(model: ModelFile) {
   if (activeJob?.fileName === model.fileName && !activeJob.stopped) {
@@ -97,12 +98,13 @@ export function pauseDownload(model: ModelFile) {
   }
 }
 
-export async function cancelDownload(model: ModelFile) {
-  if (activeJob?.fileName === model.fileName) {
+export async function cancelDownload(model?: ModelFile) {
+  if (activeJob && (!model || activeJob.fileName === model.fileName)) {
     activeJob.stopped = 'cancel';
     activeJob.abort?.();
     return;
   }
+  if (!model) return;
   await backgroundDownloads()?.stopModelDownload(model.fileName, true);
   await discardTransfer(nativeTransfer(), modelFilePath(blobUtil().fs.dirs, model.fileName));
 }
@@ -118,7 +120,7 @@ export async function downloadModel(
   const dir = `${fs.dirs.DocumentDir}/models`;
   const dest = modelFilePath(fs.dirs, model.fileName);
   const io = nativeTransfer();
-  const job = { fileName: model.fileName } as DownloadControl & { fileName: string };
+  const job: AssetDownload = { fileName: model.fileName };
   activeJob = job;
   try {
     if (!(await fs.exists(dir))) await fs.mkdir(dir);

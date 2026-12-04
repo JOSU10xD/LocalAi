@@ -19,12 +19,14 @@ export interface CitationMeta {
   locator?: string;
 }
 
-export const MessageBubble = memo(function MessageBubble({ msg, onCitation, resolveCitation, onRemember, renderCard }: {
+export const MessageBubble = memo(function MessageBubble({ msg, onCitation, resolveCitation, onRemember, renderCard, onSpeak, speaking }: {
   msg: UIMessage;
   onCitation: (id: string) => void;
   resolveCitation?: (id: string) => CitationMeta | undefined;
   onRemember?: (id: string) => void;
   renderCard?: (card: ToolCard) => React.ReactNode;
+  onSpeak?: (msg: UIMessage) => void;
+  speaking?: boolean;
 }) {
   const { palette, styles } = useThemedStyles(makeStyles);
   const isUser = msg.role === 'user';
@@ -53,7 +55,18 @@ export const MessageBubble = memo(function MessageBubble({ msg, onCitation, reso
           <VerdantMark size={15} />
           <Text style={styles.speaker}>Verdant</Text>
         </View>
-        {!msg.streaming && !!time && <Text style={styles.time}>{time}</Text>}
+        <View style={styles.bylineRight}>
+          {!msg.streaming && !!onSpeak && !!msg.text.trim() && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={speaking ? 'Stop playback' : 'Listen to reply'}
+              onPress={() => onSpeak(msg)}
+              style={({ pressed }) => [styles.speakBtn, pressed && styles.pressedFade]}>
+              <FolioIcon name={speaking ? 'stop' : 'speaker'} size={13} color={speaking ? palette.pine : palette.muted} />
+            </Pressable>
+          )}
+          {!msg.streaming && !!time && <Text style={styles.time}>{time}</Text>}
+        </View>
       </View>
       <MarkdownText text={msg.text} streaming={!!msg.streaming} />
       {msg.card && renderCard?.(msg.card)}
@@ -121,6 +134,8 @@ const makeStyles = (color: Palette) => StyleSheet.create({
   },
   byline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   bylineLeft: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  bylineRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  speakBtn: { padding: 4, borderRadius: 10 },
   speaker: { color: color.inkSoft, fontSize: 13.5, fontWeight: '600' },
   time: { color: color.faint, fontFamily: fontMono, fontSize: 10.5, fontVariant: ['tabular-nums'] },
 

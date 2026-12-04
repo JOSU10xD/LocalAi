@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-02",
+  "date": "2026-12-04",
   "llamaCpp": "6c8dcaa7ae41fa9f4aa2b3b68ee82cb8b2a03632",
   "desktopRelease": "b10256",
   "modelPins": "model-evaluation.json",
@@ -10,55 +10,62 @@
     "backend": "CPU",
     "threads": 4,
     "context": 4096,
-    "sampleCountPerFixture": 1,
-    "concurrentAssetTransfers": true
+    "sampleCountPerFixture": 1
   },
   "interpretation": {
     "latency": "Time to the first visible token received over localhost. The cold sample is the first prompt after a separate model load.",
     "memory": "Peak working set of the llama-server process.",
-    "agenda": "The raw fixture requires plain JSON. The app parser also accepts fenced JSON and was checked against each recorded response.",
-    "scope": "Synthetic desktop compatibility and quality screen. Native adapter behavior, repeated iPhone 14 Pro performance, and thermal measurements are pending."
+    "agenda": "The fixture expects plain JSON. The app parser also accepts fenced JSON.",
+    "scope": "Exact catalog weights and projectors, verified by the harness. The Qwen runs overlapped, so timings are informational. Device measurements are pending.",
+    "embeddedTemplateSha256": "SHA-256 of the raw tokenizer.chat_template string in each exact GGUF."
   },
   "report": [
     {
-      "id": "minicpm-control",
+      "id": "qwen35-2b",
       "platform": "win32",
       "context": 4096,
       "thermal": null,
       "samples": {
         "shortCold": {
-          "answer": "golden",
-          "firstVisibleMs": 164,
+          "answer": "Yellow",
+          "firstVisibleMs": 3297,
           "tokens": 2,
-          "tokensPerSecond": 40.99788860873665
+          "tokensPerSecond": 2.1100719007000164
         },
         "shortWarm": {
-          "answer": "golden",
-          "firstVisibleMs": 60,
+          "answer": "Yellow",
+          "firstVisibleMs": 710,
           "tokens": 2,
-          "tokensPerSecond": 27.92126204104426
+          "tokensPerSecond": 3.805761542399038
         },
         "long": {
-          "answer": "The greenhouse was opened by Mira on Tuesday at 07:30.",
-          "firstVisibleMs": 2394,
-          "tokens": 15,
-          "tokensPerSecond": 23.597223707973345
+          "answer": "Mira opens the greenhouse on Tuesday at 07:30.",
+          "firstVisibleMs": 13007,
+          "tokens": 16,
+          "tokensPerSecond": 7.898387248053788
         },
         "agenda": {
-          "answer": "```json\n{\n  \"title\": \"Garden Tour\",\n  \"date\": \"2026-12-17\",\n  \"time\": \"14:30\",\n  \"timezone\": \"Asia/Kolkata\"\n}\n```",
-          "firstVisibleMs": 269,
-          "tokens": 47,
-          "tokensPerSecond": 18.175356614031607
+          "answer": "{\n  \"title\": \"Garden tour\",\n  \"date\": \"2026-12-17\",\n  \"time\": \"14:30\",\n  \"timezone\": \"Asia/Kolkata\"\n}",
+          "firstVisibleMs": 959,
+          "tokens": 53,
+          "tokensPerSecond": 6.767755653885227
+        },
+        "vision": {
+          "answer": "Red",
+          "firstVisibleMs": 3326,
+          "tokens": 2,
+          "tokensPerSecond": 16.335998823808083
         }
       },
-      "loadMs": 1687,
+      "loadMs": 18099,
       "quality": {
-        "short": false,
+        "short": true,
         "long": true,
-        "agenda": false
+        "agenda": true,
+        "vision": true
       },
-      "peakProcessBytes": 1122549760,
-      "agendaAcceptedByAppParser": true
+      "peakProcessBytes": 2167549952,
+      "embeddedTemplateSha256": "7f0e529032c25183bcd66c7f238da2d377f43be754a94e2725a58c4e16d2ed67"
     },
     {
       "id": "qwen35-08b",
@@ -68,84 +75,44 @@
       "samples": {
         "shortCold": {
           "answer": "Yellow",
-          "firstVisibleMs": 193,
+          "firstVisibleMs": 917,
           "tokens": 2,
-          "tokensPerSecond": 30.19597185735423
+          "tokensPerSecond": 6.845540643686187
         },
         "shortWarm": {
           "answer": "Yellow",
-          "firstVisibleMs": 89,
+          "firstVisibleMs": 260,
           "tokens": 2,
-          "tokensPerSecond": 32.89365481398638
+          "tokensPerSecond": 8.955157051066783
         },
         "long": {
           "answer": "Mira opens the greenhouse on Tuesday at 07:30.",
-          "firstVisibleMs": 2723,
+          "firstVisibleMs": 6925,
           "tokens": 16,
-          "tokensPerSecond": 17.4799390387126
+          "tokensPerSecond": 6.781962861123627
         },
         "agenda": {
           "answer": "{\n  \"title\": \"Garden Tour\",\n  \"date\": \"2026-12-17\",\n  \"time\": \"14:30\",\n  \"timezone\": \"Asia/Kolkata\"\n}",
-          "firstVisibleMs": 375,
+          "firstVisibleMs": 1064,
           "tokens": 53,
-          "tokensPerSecond": 16.14471513411689
+          "tokensPerSecond": 6.493197028468013
         },
         "vision": {
           "answer": "red",
-          "firstVisibleMs": 957,
+          "firstVisibleMs": 2429,
           "tokens": 2,
-          "tokensPerSecond": 34.5458942204719
+          "tokensPerSecond": 18.462106526354656
         }
       },
-      "loadMs": 2562,
+      "loadMs": 10757,
       "quality": {
         "short": true,
         "long": true,
         "agenda": true,
         "vision": true
       },
-      "peakProcessBytes": 1375977472,
-      "agendaAcceptedByAppParser": true
-    },
-    {
-      "id": "qwen35-2b",
-      "platform": "win32",
-      "context": 4096,
-      "thermal": null,
-      "samples": {
-        "shortCold": {
-          "answer": "Yellow",
-          "firstVisibleMs": 424,
-          "tokens": 2,
-          "tokensPerSecond": 17.32261640798226
-        },
-        "shortWarm": {
-          "answer": "Yellow",
-          "firstVisibleMs": 152,
-          "tokens": 2,
-          "tokensPerSecond": 18.307474026271226
-        },
-        "long": {
-          "answer": "Mira opens the greenhouse on Tuesday at 07:30.",
-          "firstVisibleMs": 6080,
-          "tokens": 16,
-          "tokensPerSecond": 8.921676048366637
-        },
-        "agenda": {
-          "answer": "{\n  \"title\": \"Garden tour\",\n  \"date\": \"2026-12-17\",\n  \"time\": \"14:30\",\n  \"timezone\": \"Asia/Kolkata\"\n}",
-          "firstVisibleMs": 829,
-          "tokens": 53,
-          "tokensPerSecond": 8.363560503416908
-        }
-      },
-      "loadMs": 3576,
-      "quality": {
-        "short": true,
-        "long": true,
-        "agenda": true
-      },
-      "peakProcessBytes": 2157252608,
-      "agendaAcceptedByAppParser": true
+      "peakProcessBytes": 1048719360,
+      "embeddedTemplateSha256": "7f0e529032c25183bcd66c7f238da2d377f43be754a94e2725a58c4e16d2ed67"
     },
     {
       "id": "lfm25-vl-16b",
@@ -155,44 +122,84 @@
       "samples": {
         "shortCold": {
           "answer": "Yellow.",
-          "firstVisibleMs": 178,
+          "firstVisibleMs": 690,
           "tokens": 4,
-          "tokensPerSecond": 25.8468059809509
+          "tokensPerSecond": 10.018985978429123
         },
         "shortWarm": {
           "answer": "Yellow.",
-          "firstVisibleMs": 58,
+          "firstVisibleMs": 155,
           "tokens": 4,
-          "tokensPerSecond": 27.355290513185253
+          "tokensPerSecond": 10.538573814805643
         },
         "long": {
           "answer": "Mira opens the greenhouse on Tuesday at 07:30.",
-          "firstVisibleMs": 3035,
+          "firstVisibleMs": 4849,
           "tokens": 14,
-          "tokensPerSecond": 18.64238185723398
+          "tokensPerSecond": 9.477242095472382
         },
         "agenda": {
           "answer": "{\n  \"title\": \"Garden Tour\",\n  \"date\": \"2026-12-17\",\n  \"time\": \"14:30\",\n  \"timezone\": \"Asia/Kolkata\"\n}",
-          "firstVisibleMs": 367,
+          "firstVisibleMs": 742,
           "tokens": 45,
-          "tokensPerSecond": 20.50527737488705
+          "tokensPerSecond": 14.0334813917596
         },
         "vision": {
           "answer": "Red",
-          "firstVisibleMs": 2099,
+          "firstVisibleMs": 4500,
           "tokens": 2,
-          "tokensPerSecond": 40.71909929352363
+          "tokensPerSecond": 20.822921872397135
         }
       },
-      "loadMs": 1949,
+      "loadMs": 6775,
       "quality": {
         "short": true,
         "long": true,
         "agenda": true,
         "vision": true
       },
-      "peakProcessBytes": 2013708288,
-      "agendaAcceptedByAppParser": true
+      "peakProcessBytes": 1654661120,
+      "embeddedTemplateSha256": "c20dd9d9f7497c9e520eb51203500604b00f19c9ad54d883066d93a8b8ee8d09"
+    },
+    {
+      "id": "minicpm-control",
+      "platform": "win32",
+      "context": 4096,
+      "thermal": null,
+      "samples": {
+        "shortCold": {
+          "answer": "golden",
+          "firstVisibleMs": 246,
+          "tokens": 2,
+          "tokensPerSecond": 19.65041904518614
+        },
+        "shortWarm": {
+          "answer": "golden",
+          "firstVisibleMs": 85,
+          "tokens": 2,
+          "tokensPerSecond": 24.834539878062408
+        },
+        "long": {
+          "answer": "The greenhouse was opened by Mira on Tuesday at 07:30.",
+          "firstVisibleMs": 4028,
+          "tokens": 15,
+          "tokensPerSecond": 8.980374290026576
+        },
+        "agenda": {
+          "answer": "```json\n{\n  \"title\": \"Garden Tour\",\n  \"date\": \"2026-12-17\",\n  \"time\": \"14:30\",\n  \"timezone\": \"Asia/Kolkata\"\n}\n```",
+          "firstVisibleMs": 564,
+          "tokens": 47,
+          "tokensPerSecond": 10.338045282398005
+        }
+      },
+      "loadMs": 2629,
+      "quality": {
+        "short": false,
+        "long": true,
+        "agenda": false
+      },
+      "peakProcessBytes": 1106075648,
+      "embeddedTemplateSha256": "7451a05cf1e28a79d97d7c0bc951028c0b1915119bf9046acd06a0e3d931f47c"
     }
   ]
 }

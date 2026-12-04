@@ -38,7 +38,11 @@ export type FolioIconName =
   | 'memory'
   | 'folder'
   | 'grid'
-  | 'more';
+  | 'more'
+  | 'photo'
+  | 'camera'
+  | 'mic'
+  | 'speaker';
 
 const SF_SYMBOLS: Record<FolioIconName, string> = {
   sidebar: 'line.3.horizontal',
@@ -77,6 +81,10 @@ const SF_SYMBOLS: Record<FolioIconName, string> = {
   folder: 'folder',
   grid: 'square.grid.2x2',
   more: 'ellipsis',
+  photo: 'photo',
+  camera: 'camera',
+  mic: 'mic',
+  speaker: 'speaker.wave.2',
 };
 
 const SVG_PATHS: Record<FolioIconName, string[]> = {
@@ -116,6 +124,10 @@ const SVG_PATHS: Record<FolioIconName, string[]> = {
   folder: ['M4 6h6l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z'],
   grid: ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M4 14h6v6H4z', 'M14 14h6v6h-6z'],
   more: ['M6 12h.01', 'M12 12h.01', 'M18 12h.01'],
+  photo: ['M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6z', 'M8.5 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z', 'M4 16l4.5-4.5 3.5 3.5 3-3 5 5'],
+  camera: ['M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8z', 'M12 16a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z'],
+  mic: ['M12 3a3 3 0 0 1 3 3v5a3 3 0 1 1-6 0V6a3 3 0 0 1 3-3z', 'M19 10v1a7 7 0 0 1-14 0v-1', 'M12 18v3', 'M8 21h8'],
+  speaker: ['M11 5L6 9H3v6h3l5 4V5z', 'M15.5 8.5a5 5 0 0 1 0 7', 'M18.5 6a8.5 8.5 0 0 1 0 12'],
 };
 
 interface NativeSymbolProps extends ViewProps {

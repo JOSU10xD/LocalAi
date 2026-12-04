@@ -16,7 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AgentOrchestrator } from './agent/orchestrator';
-import { AVAILABLE_MODELS, DEFAULT_MODEL, getModelById, type ModelInfo } from './models';
+import { ALL_KNOWN_MODELS, DEFAULT_MODEL, getModelById, hasSharedProjector, type ModelInfo } from './models';
 import { llamaEngine } from './services/llama';
 import {
   cancelDownload,
@@ -164,14 +164,20 @@ function AppBody({ fixture }: { fixture: boolean }) {
         Alert.alert('Chat import needs attention', 'Legacy data is still on this device. Verdant will try the import again on restart.');
       }
       if (!fixture) {
-        const model = getModelById(saved.modelId ?? DEFAULT_MODEL.id);
+        let id = saved.modelId ?? DEFAULT_MODEL.id;
+        if (id === 'qwen35-08b' && !(await modelExists(getModelById(id))).exists
+          && (await modelExists(getModelById('qwen35-08b-q4-0'))).exists) {
+          id = 'qwen35-08b-q4-0';
+          await saveModelId(id);
+        }
+        const model = getModelById(id);
         const stored = await modelExists(model);
         if (!active) return;
         showModel(model.id, stored.exists ? stored.path : '');
       }
       setBoot('chat');
       if (fixture) return;
-      const pending = AVAILABLE_MODELS.find(model => model.id === saved.modelDownloadId);
+      const pending = ALL_KNOWN_MODELS.find(model => model.id === saved.modelDownloadId);
       const legacy = activePath.current ? undefined : getModelById(saved.modelId ?? DEFAULT_MODEL.id);
       const model = pending ?? legacy;
       if (!model) return;
@@ -267,7 +273,7 @@ function AppBody({ fixture }: { fixture: boolean }) {
       await deleteModel(selected.fileName);
       showModel(modelId, '');
       setDownload(current => current?.model.id === modelId && current.phase === 'ready' ? undefined : current);
-      if (selected.projector) await deleteModel(selected.projector.fileName);
+      if (selected.projector && !hasSharedProjector(selected)) await deleteModel(selected.projector.fileName);
     } catch (error) {
       Alert.alert('Could not delete the model', String(error));
     } finally {

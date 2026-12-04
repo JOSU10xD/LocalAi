@@ -35,7 +35,6 @@ class LlamaEngine {
   private stopRequested = false;
   private stoppedAfterFirstToken = false;
   private clearing: Promise<void> | null = null;
-  private projectorPath: string | null = null;
 
   load(opts: LoadOptions): Promise<void> {
     return this.enqueue(async () => {
@@ -82,22 +81,14 @@ class LlamaEngine {
     this.stoppedAfterFirstToken = false;
     let raw = '';
     let previous = '';
+    let multimodal = false;
     const invoke = async () => {
       let messages: NonNullable<Parameters<LlamaContext['completion']>[0]['messages']> = params.messages;
-      if (!image && this.projectorPath) {
-        await context.releaseMultimodal();
-        this.projectorPath = null;
-      }
       if (image) {
-        if (this.projectorPath !== image.projectorPath) {
-          if (this.projectorPath) await context.releaseMultimodal();
-          this.projectorPath = null;
-          const loaded = await context.initMultimodal({ path: image.projectorPath, image_max_tokens: 512 });
-          if (!loaded || !(await context.getMultimodalSupport()).vision) {
-            await context.releaseMultimodal().catch(() => {});
-            throw new Error('This model and projector could not load vision.');
-          }
-          this.projectorPath = image.projectorPath;
+        multimodal = true;
+        const loaded = await context.initMultimodal({ path: image.projectorPath, image_max_tokens: 512 });
+        if (!loaded || !(await context.getMultimodalSupport()).vision) {
+          throw new Error('This model and projector could not load vision.');
         }
         if (this.stopRequested) throw new Error('Stopped');
         const last = params.messages.at(-1);
@@ -135,6 +126,7 @@ class LlamaEngine {
       tokensPredicted: result.tokens_predicted,
     })).finally(async () => {
       await this.stopping?.catch(() => {});
+      if (multimodal) await context.releaseMultimodal().catch(() => {});
       this.stopping = null;
       this.generation = null;
     });
@@ -202,7 +194,6 @@ class LlamaEngine {
     // Keep the handle if release rejects so a later transition can retry it.
     await context.release();
     this.context = null;
-    this.projectorPath = null;
   }
 }
 

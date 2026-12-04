@@ -16,17 +16,19 @@ import { AgentOrchestrator, type StreamCallbacks, type ToolCard } from '../agent
 import { createDebugEngine, longDaybookChat, seedDaybook } from '../agent/debugFixture';
 import { routeIntent } from '../agent/intent';
 import { PERSONAS, type PersonaMode } from '../agent/personas';
-import { AVAILABLE_MODELS, getModelById } from '../models';
+import { ALL_KNOWN_MODELS, getModelById, hasSharedProjector } from '../models';
+import { deleteModel, modelExists } from '../services/downloader';
 import { llamaEngine } from '../services/llama';
 import { savePersona, saveSection, type AgendaServices, type SessionAccess } from '../services/storage';
 import { displayAgenda, fieldsFor, type AgendaItem } from '../services/agenda';
 import { proposeAgendaFields } from '../services/chatCommands';
 import { answerDocuments, type DocumentLibrary } from '../services/documents';
+import { hasOfflineVoice, shouldUseOcrForImage, speakText, stopSpeaking } from '../services/voice';
 import { useAppearance, useThemedStyles, type Palette, type WaveOrigin } from '../theme';
 import { ChatHeader } from '../components/ChatHeader';
-import { ChatInput } from '../components/ChatInput';
+import { ChatInput, type ComposerAttachmentPreview } from '../components/ChatInput';
 import { ChatTranscript } from '../components/ChatTranscript';
-import { ModelRow, ModelSheet } from '../components/ModelSheet';
+import { ModelCatalogPicker, ModelSheet } from '../components/ModelSheet';
 import { PersonaChips } from '../components/PersonaChips';
 import { SessionSheet } from '../components/SessionSheet';
 import { AgendaSheet, type ChatAgendaRequest } from '../components/AgendaSheet';
@@ -35,6 +37,7 @@ import { AppearanceSheet } from '../components/AppearanceSheet';
 import { MemorySheet } from '../components/MemorySheet';
 import { ToolCardView } from '../components/ToolCard';
 import { useVisionAttachment } from '../components/useVisionAttachment';
+import { useVoiceCapture } from '../components/useVoiceCapture';
 import { mediaModule, removeVisionPhoto } from '../services/nativeDocuments';
 import type { MemoryStore } from '../services/memoryStore';
 import { DaybookAction, DaybookTabs, TodayPage, type DaybookSection } from '../components/Daybook';
@@ -70,7 +73,7 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
   const [contextLimit, setContextLimit] = useState<number>();
   const [memorySize, setMemorySize] = useState<number>();
   const context = Math.min(getModelById(modelId).context, contextLimit ?? Infinity,
-    memorySize && memorySize < 4096 ? 2048 : Infinity);
+    !memorySize || memorySize < 4096 || (modelId === 'qwen35-2b' && memorySize < 6144) ? 2048 : Infinity);
   const [lastTps, setLastTps] = useState<number | null>(null);
   const [section, setSection] = useState<DaybookSection>(initialSection);
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -87,10 +90,25 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
   const openCitation = useCallback((id: string) => { Keyboard.dismiss(); setCitation(id); setDocsOpen(true); }, []);
   const [activeSession, setActiveSession] = useState(() => orchestrator.sessionId);
   const [workspace, setWorkspace] = useState(() => orchestrator.sessionId ? sessions.workspaceFor(orchestrator.sessionId) : sessions.currentWorkspace());
-  const projector = __DEV__ && !fixture && Platform.OS === 'ios' ? getModelById(modelId).projector : undefined;
-  const vision = useVisionAttachment(projector, activeSession);
   const [temporary, setTemporary] = useState(() => !orchestrator.sessionId);
   const [temporaryKey, setTemporaryKey] = useState(0);
+  const chatKey = temporary ? `temporary-${temporaryKey}` : (activeSession ?? 'default');
+  const currentChat = useRef(chatKey);
+  currentChat.current = chatKey;
+  const projector = !fixture ? getModelById(modelId).projector : undefined;
+  const vision = useVisionAttachment(projector, chatKey);
+  const [documentAttachment, setAttachedDoc] = useState<{ id: string; title: string; chatKey: string }>();
+  const attachedDoc = documentAttachment?.chatKey === chatKey ? documentAttachment : undefined;
+  const documentPicking = useRef(false);
+  useEffect(() => attachedDoc ? documents.retainForMessage(attachedDoc.id) : undefined, [attachedDoc, documents]);
+  const [fixturePhoto, setFixturePhoto] = useState<string>();
+  const [installedModelIds, setInstalledModelIds] = useState<Set<string>>(() => new Set());
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const speaking = useRef<symbol | null>(null);
+  const [speechAvailable, setSpeechAvailable] = useState(false);
+  const voice = useVoiceCapture(chatKey, transcript => setDrafts(previous => ({
+    ...previous, [chatKey]: [previous[chatKey]?.trim(), transcript].filter(Boolean).join(' '),
+  })));
   // True for the whole generation (not just before the first token) so the
   // stop button stays visible until streaming actually finishes.
   const [busy, setBusy] = useState(false);
@@ -139,7 +157,7 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
     let active = true;
     const inspect = async () => {
       let size = 0;
-      if (ios && !fixture && modelPath) {
+      if (!fixture) {
         try { size = await mediaModule().deviceMemoryMegabytes?.() ?? 0; }
         catch { /* The current build may not support the memory hint. */ }
       }
@@ -147,7 +165,7 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
     };
     inspect();
     return () => { active = false; };
-  }, [fixture, ios, modelPath]);
+  }, [fixture]);
 
   useEffect(() => {
     if (!supportsKeyboardAvoidance) return;
@@ -190,19 +208,49 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
   }, [context, fixture, ios, modelPath, orchestrator]);
 
   const send = useCallback(
-    (text: string) => {
-      const intent = vision.input ? { kind: 'chat' } as const : routeIntent(text);
-      if (busy || orchestrator.isGenerating) return false;
-      if (!engineReady && intent.kind === 'chat') {
+    async (text: string) => {
+      const photoDraft = vision.input;
+      const photoOcr = Boolean(photoDraft && shouldUseOcrForImage(text));
+      const visualQuestion = Boolean(photoDraft && !photoOcr);
+      const intent = attachedDoc || photoDraft ? { kind: 'chat' } as const : routeIntent(text);
+      if (busy || orchestrator.isGenerating || voice.status) return false;
+      if (visualQuestion && !projector) {
+        Alert.alert('Vision model required', 'Choose a vision-capable model for this question, or ask to read the text in the photo.');
+        return false;
+      }
+      if (!engineReady && intent.kind === 'chat' && !attachedDoc && !photoOcr) {
         Alert.alert('Model unavailable', modelPath ? 'The model must finish loading before you can ask this.'
           : 'Download a model for general chat. Local tools work without one.',
         modelPath ? undefined : [{ text: 'Cancel', style: 'cancel' }, { text: 'Choose model', onPress: () => setSettings('models') }]);
         return false;
       }
+      let projectorPath: string | undefined;
+      if (photoDraft && visualQuestion) {
+        projectorPath = await vision.prepare(photoDraft);
+        if (!projectorPath || !vision.owns(photoDraft) || orchestrator.isGenerating || currentChat.current !== chatKey) return false;
+      }
       const command = intent.kind === 'command' ? intent.request : undefined;
       const sessionId = orchestrator.sessionId;
       let localReply: StreamCallbacks['localReply'];
-      if (command?.command === 'theme.accent' || command?.command === 'theme.undo') {
+      let releaseDocument: (() => void) | undefined;
+      if (photoDraft && photoOcr) {
+        localReply = async (engine, cancelled) => {
+          const stage = mediaModule().stageVisionPhoto;
+          if (!stage) return 'Photo text extraction is unavailable in this build.';
+          try {
+            const id = await documents.importPhoto(await stage(photoDraft.imagePath, photoDraft.title));
+            if (cancelled()) return '';
+            releaseDocument = documents.retainForMessage(id);
+            return answerDocuments(documents, text, false, engine, context, cancelled, Date.now(), id);
+          } catch (error) {
+            return error instanceof Error ? error.message : 'Could not extract text from this photo.';
+          }
+        };
+      } else if (attachedDoc) {
+        releaseDocument = documents.retainForMessage(attachedDoc.id);
+        localReply = (engine, cancelled) => answerDocuments(documents, text, false, engine, context, cancelled, Date.now(), attachedDoc.id);
+        setAttachedDoc(undefined);
+      } else if (command?.command === 'theme.accent' || command?.command === 'theme.undo') {
         const origin = sessionId ? { kind: 'chat', sessionId } as const : { kind: 'manual' } as const;
         localReply = () => {
           const result = agenda.commands.execute(command, origin);
@@ -214,6 +262,7 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
         };
       } else if (intent.kind === 'documents') {
         localReply = (engine, cancelled) => answerDocuments(documents, intent.question, intent.weather, engine, context, cancelled);
+        setAttachedDoc(undefined);
       } else if (command) {
         const origin = sessionId ? { kind: 'chat', sessionId } as const : { kind: 'manual' } as const;
         localReply = async (engine, cancelled, operationId) => {
@@ -261,13 +310,14 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
         };
       }
       setBusy(true);
-      const photo = vision.input ? vision.take() : undefined;
+      const photo = photoDraft ? vision.take() : undefined;
+      if (fixturePhoto) setFixturePhoto(undefined);
       orchestrator
         .send(text, {
           localReply,
-          ...(photo ? {
+          ...(photo && projectorPath ? {
             inputTokenReserve: 640,
-            complete: (params, onText) => llamaEngine.completeVision(params, photo, onText),
+            complete: (params, onText) => llamaEngine.completeVision(params, { imagePath: photo.imagePath, projectorPath }, onText),
           } : {}),
           onStats: (tokensPerSec, tokens, firstVisibleMs) => {
             if (__DEV__) console.info('Verdant inference', { firstVisibleMs, tokensPerSec, tokens });
@@ -275,12 +325,14 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
         })
         .catch(() => Alert.alert('Could not save the message', 'Try again after reopening Verdant.'))
         .finally(() => {
+          releaseDocument?.();
           if (photo) removeVisionPhoto(photo.imagePath);
           setBusy(false);
         });
       return true;
     },
-    [agenda, apply, documents, engineReady, busy, context, modelPath, orchestrator, vision],
+    [agenda, apply, attachedDoc, documents, engineReady, fixturePhoto, busy, context, modelPath, orchestrator, vision,
+      chatKey, projector, voice.status],
   );
 
   const stop = useCallback(() => {
@@ -373,21 +425,148 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
     }
   };
 
-  const removeModel = useCallback(() => {
-    const info = getModelById(modelId);
+  const refreshInstalledModels = useCallback(async () => {
+    if (fixture) {
+      setInstalledModelIds(new Set([modelId]));
+      return;
+    }
+    const entries = await Promise.all(
+      ALL_KNOWN_MODELS.map(async m => ((await modelExists(m).catch(() => ({ exists: false }))).exists ? m.id : null)),
+    );
+    setInstalledModelIds(new Set(entries.filter((id): id is string => Boolean(id))));
+  }, [fixture, modelId]);
+
+  useEffect(() => {
+    if (settings === 'models') refreshInstalledModels().catch(() => {});
+  }, [refreshInstalledModels, settings]);
+
+  useEffect(() => {
+    let active = true;
+    const check = () => { hasOfflineVoice().then(available => { if (active) setSpeechAvailable(available); }); };
+    check();
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') check();
+      if (state === 'background') stopSpeaking();
+    });
+    return () => { active = false; subscription.remove(); };
+  }, []);
+
+  useEffect(() => {
+    setSpeakingId(null);
+    return () => { speaking.current = null; stopSpeaking(); };
+  }, [chatKey]);
+
+  const deleteModelById = useCallback((id: string) => {
+    const info = getModelById(id);
+    const removeProjector = info.projector && !hasSharedProjector(info);
     Alert.alert(
-      'Delete model file?',
-      `This removes the ${info.sizeLabel} model${info.projector ? ' and its vision add-on' : ''} from this phone.`,
+      `Delete ${info.shortLabel}?`,
+      `Removes ${info.sizeLabel}${removeProjector ? ' and its vision add-on' : ''} from local storage.`,
       [
         { text: 'Keep', style: 'cancel' },
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: onDeleteModel,
+          onPress: async () => {
+            if (id === modelId) {
+              setSettings(undefined);
+              onDeleteModel();
+              return;
+            }
+            await deleteModel(info.fileName).catch(() => {});
+            if (info.projector && removeProjector) await deleteModel(info.projector.fileName).catch(() => {});
+            refreshInstalledModels().catch(() => {});
+          },
         },
       ],
     );
-  }, [modelId, onDeleteModel]);
+  }, [modelId, onDeleteModel, refreshInstalledModels]);
+
+  const handleImportComposerDoc = useCallback(async () => {
+    if (fixture) {
+      const existing = documents.list()[0];
+      if (existing) {
+        setAttachedDoc({ id: existing.id, title: existing.title, chatKey });
+      } else {
+        setDocsOpen(true);
+      }
+      return;
+    }
+    if (documentPicking.current) return;
+    documentPicking.current = true;
+    try {
+      const importedId = await documents.pick();
+      if (importedId && currentChat.current === chatKey) {
+        const doc = documents.list().find(item => item.id === importedId);
+        vision.remove();
+        setAttachedDoc({ id: importedId, title: doc?.title ?? 'Document', chatKey });
+        orchestrator.invalidateRecall();
+      }
+    } catch (err) {
+      if (currentChat.current === chatKey) {
+        Alert.alert('Document attachment', err instanceof Error ? err.message : 'Choose a UTF-8 TXT, Markdown, PDF, or image.');
+      }
+    } finally {
+      documentPicking.current = false;
+    }
+  }, [chatKey, documents, fixture, orchestrator, vision]);
+
+  const handleSpeakMessage = useCallback(async (msg: { id: string; text: string }) => {
+    if (speakingId === msg.id) {
+      speaking.current = null;
+      stopSpeaking();
+      setSpeakingId(null);
+      return;
+    }
+    if (voice.status || !speechAvailable) return;
+    const playback = Symbol();
+    speaking.current = playback;
+    setSpeakingId(msg.id);
+    try {
+      await speakText(msg.text);
+    } catch {
+      if (speaking.current === playback) Alert.alert('Speech playback', 'The offline voice could not read this reply.');
+    } finally {
+      if (speaking.current === playback) {
+        speaking.current = null;
+        setSpeakingId(null);
+      }
+    }
+  }, [speakingId, speechAvailable, voice.status]);
+
+  const selectPhoto = async (camera: boolean) => {
+    if (documentPicking.current) return;
+    if (await vision.select(camera)) setAttachedDoc(undefined);
+  };
+
+  const composerPreviews: ComposerAttachmentPreview[] = [];
+  if (vision.input) {
+    composerPreviews.push({
+      id: 'photo-vision',
+      kind: 'photo',
+      label: vision.input.title,
+      detail: !projector || shouldUseOcrForImage(drafts[chatKey] ?? '') ? 'Photo text extraction' : 'On-device vision',
+      imagePath: vision.input.imagePath,
+      onRemove: vision.remove,
+    });
+  } else if (fixturePhoto) {
+    composerPreviews.push({
+      id: 'photo-preview',
+      kind: 'photo',
+      label: fixturePhoto,
+      detail: 'Preview photo',
+      onRemove: () => setFixturePhoto(undefined),
+    });
+  }
+  if (attachedDoc) {
+    composerPreviews.push({
+      id: `doc-${attachedDoc.id}`,
+      kind: 'doc',
+      label: attachedDoc.title,
+      detail: 'Bounded SQLite excerpts',
+      onRemove: () => setAttachedDoc(undefined),
+    });
+  }
 
   const edgeSwipe = useRef(
     PanResponder.create({
@@ -415,8 +594,7 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
     return excerpt ? { title: excerpt.title, locator: excerpt.locator } : undefined;
   }, [documents]);
 
-  const chatKey = temporary ? `temporary-${temporaryKey}` : (activeSession ?? 'default');
-  const activeModelLabel = fixture ? 'MiniCPM 1B' : modelPath ? getModelById(modelId).shortLabel : 'No model';
+  const activeModelLabel = modelPath || fixture ? getModelById(modelId).shortLabel : 'No model';
   const docCount = documents.list().length;
   const memCount = memory.list().length;
   const todayAgendaCount = useMemo(() => {
@@ -480,10 +658,13 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
           )}
           <ChatTranscript key={`transcript-${chatKey}`} orchestrator={orchestrator} ready
             onCitation={openCitation} resolveCitation={resolveCitation}
-            onRemember={temporary ? undefined : remember} renderCard={renderCard} />
+            onRemember={temporary ? undefined : remember} renderCard={renderCard}
+            onSpeak={speechAvailable ? handleSpeakMessage : undefined}
+            speakingId={speakingId} />
 
           <View style={[styles.composerDock, !keyboardVisible && { paddingBottom: Math.max(0, bottom - 4) }]}>
             <ChatInput
+              key={chatKey}
               ready
               generating={busy}
               draft={drafts[chatKey] ?? ''}
@@ -491,15 +672,29 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
               onSend={send}
               onStop={stop}
               suggestion={suggestion}
+              previews={composerPreviews}
+              onOpenCamera={fixture
+                ? () => setFixturePhoto('Sample camera capture.jpg')
+                : () => { selectPhoto(true); }}
+              onImportDocument={handleImportComposerDoc}
               onOpenTools={() => openAgenda()}
               onOpenLibrary={() => showSection('Library')}
-              attachment={projector && engineReady ? {
-                label: vision.input ? 'Remove test photo' : vision.progress === undefined
-                  ? 'Attach test photo' : `Cancel vision add-on download, ${Math.round(vision.progress * 100)} percent`,
+              onVoice={voice.open}
+              onCancelVoice={voice.cancel}
+              voiceStatus={voice.status}
+              voiceRecording={voice.recording}
+              voiceAvailable={voice.available}
+              attachment={fixture ? {
+                label: fixturePhoto ? 'Remove preview photo' : 'Attach preview photo',
+                active: !!fixturePhoto,
+                onPress: () => setFixturePhoto(prev => (prev ? undefined : 'Field guide photo.jpg')),
+              } : {
+                label: 'Photos',
                 active: !!vision.input,
                 progress: vision.progress,
-                onPress: vision.input ? vision.remove : vision.progress === undefined ? vision.select : vision.cancel,
-              } : undefined}
+                onCancelDownload: () => { vision.cancel().catch(() => {}); },
+                onPress: () => { selectPhoto(false); },
+              }}
             />
           </View>
         </View>
@@ -629,23 +824,21 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
         </>}
         {settings === 'appearance' && <AppearanceSheet inline commands={agenda.commands} onClose={() => setSettings('main')} />}
         {settings === 'models' && <>
-        {!!downloadStatus && <DaybookAction label={downloadStatus} onPress={() => setSettings('download')} />}
-        {AVAILABLE_MODELS.map(m => (
-          <ModelRow
-            key={m.id}
-            name={m.label}
-            meta={m.quant + ' · ' + m.sizeLabel}
-            active={m.id === modelId && (!!modelPath || !!fixture)}
-            onPress={async () => {
+          {!!downloadStatus && <DaybookAction label={downloadStatus} onPress={() => setSettings('download')} />}
+          <ModelCatalogPicker
+            selectedId={modelId}
+            activeId={engineReady && modelPath && !fixture ? modelId : undefined}
+            installedIds={modelPath ? new Set([...installedModelIds, modelId]) : installedModelIds}
+            deviceMemoryMb={memorySize}
+            fixture={fixture}
+            onSelect={async id => {
               if (fixture) return;
-              const result = await onSelectModel(m.id);
+              const result = await onSelectModel(id);
               if (result) setSettings(current => current === 'models' ? (result === 'download' ? 'download' : undefined) : current);
             }}
+            onDelete={fixture ? undefined : deleteModelById}
           />
-        ))}
-        {!fixture && !!modelPath && <Pressable accessibilityRole="button" style={styles.dangerBtn} onPress={() => { setSettings(undefined); removeModel(); }}>
-          <Text style={styles.dangerText}>Delete current model file</Text>
-        </Pressable>}</>}
+        </>}
       </ModelSheet>
     </KeyboardAvoidingView>
   );

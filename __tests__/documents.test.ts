@@ -55,6 +55,29 @@ it('stores local PDF citations and reopens the exact page independently of the c
   expect(clean).toHaveBeenCalled();
 });
 
+it('grounds attached-photo OCR and generic document questions in the selected source only', async () => {
+  const { io, document } = adapter();
+  const library = new DocumentLibrary(db, io, () => {});
+  await library.pick();
+  const pagesFromPhoto = [{ locator: 'Image text', text: 'The orchid room opens at eleven.' }];
+  const photoId = await library.importPhoto({ ...document, path: 'ocr-snapshot', title: 'Camera photo',
+    sha256: 'c'.repeat(64), pages: pagesFromPhoto });
+  const releaseDraft = library.retainForMessage(photoId);
+  const releaseSend = library.retainForMessage(photoId);
+  releaseDraft();
+  expect(() => library.remove(photoId)).toThrow(/wait for the reply/);
+  const result = await answerDocuments(library, 'When does the orchid room open?', false, null, 2048, () => false, 0, photoId);
+  expect(result.text).toContain('eleven');
+  expect(result.text).not.toContain('nine');
+  expect(library.citation(result.citations[0])).toMatchObject({ documentId: photoId, locator: 'Image text' });
+  expect(library.search('summarize', false, photoId).map(excerpt => excerpt.documentId)).toEqual([photoId]);
+  expect(io.retain).toHaveBeenLastCalledWith('ocr-snapshot', expect.any(String));
+  expect(io.fetch).not.toHaveBeenCalled();
+  releaseSend();
+  library.remove(photoId);
+  expect(library.citation(result.citations[0])).toBeNull();
+});
+
 it('refreshes explicitly, retains conflicting snapshots and deduplicates identical responses', async () => {
   const { io, document } = adapter();
   let now = 1000;

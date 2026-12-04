@@ -83,7 +83,7 @@ export function DocumentSheet({ library, citation, inline, onMenu, onAsk, onRemo
       {
         text: 'Delete', style: 'destructive', onPress: () => {
           try { library.remove(source.id); onRemove(); setSources(library.list()); setSnapshot(undefined); }
-          catch { setFeedback('Could not delete the snapshot.'); }
+          catch (error) { setFeedback(error instanceof Error ? error.message : 'Could not delete the snapshot.'); }
         },
       },
     ]);

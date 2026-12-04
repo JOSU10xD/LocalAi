@@ -12,8 +12,8 @@ export function pauseDownload(asset) {
   if (control?.fileName === asset.fileName) control.stop = 'paused';
 }
 export async function cancelDownload(asset) {
-  if (control?.fileName === asset.fileName) control.stop = 'cancelled';
-  partials.delete(asset.fileName);
+  if (control && (!asset || control.fileName === asset.fileName)) control.stop = 'cancelled';
+  if (asset) partials.delete(asset.fileName);
 }
 
 export async function downloadModel(asset, onProgress, onVerifying) {
