@@ -25,10 +25,11 @@ import { useReduceMotion } from './useReduceMotion';
 
 export interface ComposerAttachmentPreview {
   id: string;
-  kind: 'photo' | 'doc' | 'voice';
+  kind: 'photo' | 'doc' | 'voice' | 'search';
   label: string;
   detail?: string;
   imagePath?: string;
+  onPress?: () => void;
   onRemove: () => void;
 }
 
@@ -135,14 +136,17 @@ function PreviewChip({
     <Animated.View style={{ opacity, transform: [{ translateY }] }}>
       <FolioSurface borderRadius={radius.sm} tone="card" style={styles.previewChip}>
         <FolioIcon
-          name={item.kind === 'photo' ? 'photo' : item.kind === 'voice' ? 'mic' : 'doc'}
+          name={item.kind === 'photo' ? 'photo' : item.kind === 'voice' ? 'mic' : item.kind === 'search' ? 'search' : 'doc'}
           size={14}
           color={palette.pine}
         />
-        <View style={styles.previewText}>
+        <Pressable
+          disabled={!item.onPress}
+          onPress={() => { if (item.onPress) { tactile('selection'); item.onPress(); } }}
+          style={styles.previewText}>
           <Text style={styles.previewLabel} numberOfLines={1}>{item.label}</Text>
           {!!item.detail && <Text style={styles.previewDetail} numberOfLines={1}>{item.detail}</Text>}
-        </View>
+        </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Remove ${item.label}`}

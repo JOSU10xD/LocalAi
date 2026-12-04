@@ -115,7 +115,7 @@ export function writeMessage(db: Database, sessionId: string, generationId: stri
         SELECT ?, id, ? FROM excerpts WHERE id = ?`, [row.sequence, index, id]);
     });
   }
-  if (row && message.card) {
+  if (row && message.card && 'id' in message.card) {
     db.execute('INSERT OR REPLACE INTO message_cards(message_sequence, kind, target_id) VALUES (?, ?, ?)',
       [row.sequence, message.card.kind, message.card.id]);
   }

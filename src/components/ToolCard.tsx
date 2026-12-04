@@ -3,6 +3,7 @@ import { Animated, Pressable, StyleSheet, Text, TextInput, View } from 'react-na
 import type { ToolCard } from '../agent/orchestrator';
 import { addDays, dayAt, displayAgenda, type AgendaFields, type AgendaItem } from '../services/agenda';
 import type { ChartPoint, CommandRegistry } from '../services/commands';
+import type { StudySolution } from '../services/homework';
 import { fontMono, radius, typeScale, useThemedStyles, type Palette } from '../theme';
 import { FolioIcon } from './FolioIcon';
 import { FolioSurface } from './FolioSurface';
@@ -22,6 +23,9 @@ export function ToolCardView({ card, commands, onEditEvent }: {
   const [undo, setUndo] = useState<{ id: string; expected: boolean }>();
   useSyncExternalStore(commands.subscribe, commands.getVersion);
   if (card.kind === 'chart') return <Chart points={commands.chart(card.id)} />;
+  if (card.kind === 'study') return <StudyCardView solution={card.solution} />;
+  if (card.kind === 'table') return <TableCardView title={card.title} headers={card.headers} rows={card.rows} />;
+  if (card.kind === 'quiz') return <QuizCardView title={card.title} items={card.items} />;
   const item = card.kind === 'agenda' ? commands.event(card.id) : commands.checklist(card.id);
   if (!item) return <Text style={styles.detail}>This item is no longer available.</Text>;
 
@@ -120,6 +124,113 @@ function Chart({ points }: { points?: ChartPoint[] }) {
           Selected: {points[selected].label} ({points[selected].value})
         </Text>
       )}
+    </View>
+  );
+}
+
+function StudyCardView({ solution }: { solution: StudySolution }) {
+  const { styles } = useThemedStyles(makeStyles);
+  const [showHint, setShowHint] = useState(false);
+  return (
+    <View style={styles.card}>
+      <Text style={styles.eyebrow}>{solution.subject} · Verified</Text>
+      <Text style={styles.title}>{solution.title}</Text>
+      <Text style={styles.selectedReadout}>{solution.verifiedAnswer}</Text>
+      <View style={styles.list}>
+        {solution.steps.map((step, i) => (
+          <Text key={i} style={styles.detail}>{i + 1}. {step}</Text>
+        ))}
+      </View>
+      {solution.table && (
+        <View style={styles.tableWrap}>
+          <View style={styles.tableHeaderRow}>
+            {solution.table.headers.map((h, i) => (
+              <Text key={i} style={[styles.tableCell, styles.tableHeaderCell]}>{h}</Text>
+            ))}
+          </View>
+          {solution.table.rows.map((row, r) => (
+            <View key={r} style={styles.tableRow}>
+              {row.map((cell, c) => (
+                <Text key={c} style={styles.tableCell}>{cell}</Text>
+              ))}
+            </View>
+          ))}
+        </View>
+      )}
+      <Pressable accessibilityRole="button" onPress={() => setShowHint(v => !v)} style={styles.target}>
+        <Text style={styles.action}>{showHint ? 'Hide hint & practice' : 'Show hint & practice'}</Text>
+      </Pressable>
+      {showHint && (
+        <View style={styles.list}>
+          <Text style={styles.detail}>Hint: {solution.hint}</Text>
+          <Text style={styles.detail}>Practice: {solution.practicePrompt}</Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+function TableCardView({ title, headers, rows }: { title: string; headers: string[]; rows: string[][] }) {
+  const { styles } = useThemedStyles(makeStyles);
+  return (
+    <View style={styles.card}>
+      <Text style={styles.eyebrow}>Structured Table</Text>
+      <Text style={styles.title}>{title}</Text>
+      <View style={styles.tableWrap}>
+        <View style={styles.tableHeaderRow}>
+          {headers.map((h, i) => (
+            <Text key={i} style={[styles.tableCell, styles.tableHeaderCell]}>{h}</Text>
+          ))}
+        </View>
+        {rows.map((row, r) => (
+          <View key={r} style={styles.tableRow}>
+            {row.map((cell, c) => (
+              <Text key={c} style={styles.tableCell}>{cell}</Text>
+            ))}
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function QuizCardView({
+  title,
+  items,
+}: {
+  title: string;
+  items: Array<{ question: string; options: string[]; answerIndex: number; hint?: string }>;
+}) {
+  const { styles } = useThemedStyles(makeStyles);
+  const [answers, setAnswers] = useState<Record<number, number>>({});
+  const score = items.reduce((acc, q, idx) => acc + (answers[idx] === q.answerIndex ? 1 : 0), 0);
+  return (
+    <View style={styles.card}>
+      <Text style={styles.eyebrow}>Practice Quiz · {score}/{items.length}</Text>
+      <Text style={styles.title}>{title}</Text>
+      {items.map((q, qIdx) => {
+        const picked = answers[qIdx];
+        return (
+          <View key={qIdx} style={styles.quizItem}>
+            <Text style={styles.checkText}>{qIdx + 1}. {q.question}</Text>
+            <View style={styles.pendingChips}>
+              {q.options.map((opt, oIdx) => {
+                const chosen = picked === oIdx;
+                const correct = picked !== undefined && oIdx === q.answerIndex;
+                return (
+                  <Pressable
+                    key={oIdx}
+                    accessibilityRole="button"
+                    onPress={() => setAnswers(prev => ({ ...prev, [qIdx]: oIdx }))}
+                    style={[styles.chip, (chosen || correct) && styles.chipActive]}>
+                    <Text style={[styles.chipText, (chosen || correct) && styles.chipTextActive]}>{opt}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -340,4 +451,32 @@ const makeStyles = (color: Palette) => StyleSheet.create({
     paddingHorizontal: 12,
   },
   cancelBtnText: { color: color.danger, fontSize: 13.5, fontWeight: '600' },
+  tableWrap: {
+    marginTop: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: color.line,
+    borderRadius: radius.xs,
+    overflow: 'hidden',
+  },
+  tableHeaderRow: {
+    flexDirection: 'row',
+    backgroundColor: color.paperDeep,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: color.line,
+  },
+  tableRow: {
+    flexDirection: 'row',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: color.lineSoft,
+  },
+  tableCell: {
+    flex: 1,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    fontSize: 12.5,
+    color: color.ink,
+    fontVariant: ['tabular-nums'],
+  },
+  tableHeaderCell: { fontWeight: '600', color: color.muted },
+  quizItem: { marginTop: 10 },
 });

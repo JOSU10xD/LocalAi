@@ -14,6 +14,7 @@
 import { PERSONAS, type ChatTurn, type PersonaMode } from './personas';
 import { buildWindow, EMPTY_MEMORY, fitPrompt, promptMessages, type RecallExcerpt } from './memory';
 import { newId } from '../services/chatStore';
+import type { StudySolution } from '../services/homework';
 
 export interface EngineCompletionParams {
   messages: Array<{ role: string; content: string }>;
@@ -44,7 +45,11 @@ export interface StreamCallbacks {
     LocalReply | Promise<LocalReply>;
 }
 
-export type ToolCard = { kind: 'agenda' | 'checklist' | 'chart'; id: string };
+export type ToolCard =
+  | { kind: 'agenda' | 'checklist' | 'chart'; id: string }
+  | { kind: 'study'; solution: StudySolution }
+  | { kind: 'table'; title: string; headers: string[]; rows: string[][] }
+  | { kind: 'quiz'; title: string; items: Array<{ question: string; options: string[]; answerIndex: number; hint?: string }> };
 type LocalReply = string | Pick<UIMessage, 'text' | 'citations' | 'card'>;
 
 export interface UIMessage {

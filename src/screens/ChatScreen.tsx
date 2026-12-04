@@ -15,6 +15,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AgentOrchestrator, type StreamCallbacks, type ToolCard } from '../agent/orchestrator';
 import { createDebugEngine, longDaybookChat, seedDaybook } from '../agent/debugFixture';
 import { routeIntent } from '../agent/intent';
+import { classifyRequest } from '../agent/router';
 import { buildMessages, PERSONAS, type PersonaMode } from '../agent/personas';
 import { ALL_KNOWN_MODELS, getModelById, hasSharedProjector } from '../models';
 import { deleteModel, modelExists } from '../services/downloader';
@@ -25,7 +26,7 @@ import { displayAgenda, fieldsFor, normalizeAgenda, type AgendaFields, type Agen
 import { isAffirmativeReply, isCancellationReply, proposeAgendaFields } from '../services/chatCommands';
 import type { CommandOrigin } from '../services/commands';
 import { answerDocuments, type DocumentLibrary } from '../services/documents';
-import { clearWebSearchCache, formatWebEvidencePrompt, runWebSearch } from '../services/webSearch';
+import { clearWebSearchCache, detectSensitiveQuery, formatWebEvidencePrompt, runWebSearch, type WebSearchMode } from '../services/webSearch';
 import { hasOfflineVoice, shouldUseOcrForImage, speakText, stopSpeaking } from '../services/voice';
 import { radius, useAppearance, useThemedStyles, type Palette, type WaveOrigin } from '../theme';
 import { ChatHeader } from '../components/ChatHeader';
@@ -125,7 +126,9 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
     error?: string;
   }>();
   const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+  const [webSearchMode, setWebSearchMode] = useState<WebSearchMode>('quick');
   const [webSearchStatus, setWebSearchStatus] = useState<string>();
+  const [braveApiKey, setBraveApiKey] = useState('');
   const webSearchAbort = useRef<AbortController | null>(null);
   const activePending = pendingAgenda?.chatKey === chatKey ? pendingAgenda : undefined;
   const ios = Platform.OS === 'ios';
@@ -276,12 +279,19 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
       const affirmative = pendingMatch && isAffirmativeReply(text);
       const cancelling = pendingMatch && isCancellationReply(text);
       const intent = attachedDoc || photoDraft ? { kind: 'chat' } as const : routeIntent(text);
+      const routed = classifyRequest(text, {
+        hasDoc: !!attachedDoc,
+        hasPhoto: !!photoDraft,
+        persona,
+        webSearchEnabled,
+        webSearchMode,
+      });
       if (busy || orchestrator.isGenerating || voice.status) return false;
       if (visualQuestion && !projector) {
         Alert.alert('Vision model required', 'Choose a vision-capable model for this question, or ask to read the text in the photo.');
         return false;
       }
-      if (!engineReady && !affirmative && !cancelling && intent.kind === 'chat' && !attachedDoc && !photoOcr) {
+      if (!engineReady && !affirmative && !cancelling && routed.route !== 'command' && routed.route !== 'homework' && routed.route !== 'documents' && !attachedDoc && !photoOcr) {
         Alert.alert('Model unavailable', modelPath ? 'The model must finish loading before you can ask this.'
           : 'Download a model for general chat. Local tools work without one.',
         modelPath ? undefined : [{ text: 'Cancel', style: 'cancel' }, { text: 'Choose model', onPress: () => setSettings('models') }]);
@@ -380,13 +390,39 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
           }
           return command.command === 'convert' ? `${result.value} ${command.to}` : String(result.value);
         };
-      } else if (webSearchEnabled && intent.kind === 'chat') {
+      } else if (routed.route === 'homework') {
+        const sol = routed.solution;
+        localReply = () => ({
+          text: `${sol.title}: **${sol.verifiedAnswer}**`,
+          card: { kind: 'study', solution: sol },
+        });
+      } else if (routed.route === 'weather' || routed.route === 'web_quick' || routed.route === 'web_deep') {
+        const sensitive = detectSensitiveQuery(text);
+        if (sensitive.length > 0) {
+          const proceed = await new Promise<boolean>(resolve => {
+            Alert.alert(
+              'Sensitive details detected',
+              `Your prompt contains ${sensitive.join(', ')}. Verdant strips private details locally before sending a minimal public query. Continue?`,
+              [
+                { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+                { text: 'Search public query', onPress: () => resolve(true) },
+              ],
+            );
+          });
+          if (!proceed) return false;
+        }
+        const searchMode: WebSearchMode = routed.route === 'web_deep' ? 'deep' : 'quick';
         localReply = async (engine, cancelled) => {
           const controller = new AbortController();
           webSearchAbort.current = controller;
           try {
-            setWebSearchStatus('Searching…');
-            const searchRes = await runWebSearch(text, { enabled: true, signal: controller.signal });
+            setWebSearchStatus(searchMode === 'deep' ? 'Deep research: Searching…' : 'Searching…');
+            const searchRes = await runWebSearch(text, {
+              enabled: true,
+              mode: searchMode,
+              braveApiKey: braveApiKey || undefined,
+              signal: controller.signal,
+            });
             if (cancelled() || controller.signal.aborted) return '';
             setWebSearchStatus('Reading…');
             const prompt = formatWebEvidencePrompt(text, searchRes);
@@ -444,8 +480,8 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
         });
       return true;
     },
-    [activePending, agenda, apply, attachedDoc, confirmPendingAgenda, documents, engineReady, fixture, fixturePhoto, busy, context, modelId, modelPath, orchestrator, persona, vision,
-      chatKey, projector, voice.status, webSearchEnabled],
+    [activePending, agenda, apply, attachedDoc, braveApiKey, confirmPendingAgenda, documents, engineReady, fixture, fixturePhoto, busy, context, modelId, modelPath, orchestrator, persona, vision,
+      chatKey, projector, voice.status, webSearchEnabled, webSearchMode],
   );
 
   const stop = useCallback(() => {
@@ -674,9 +710,10 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
   if (webSearchEnabled) {
     composerPreviews.push({
       id: 'web-search',
-      kind: 'doc',
-      label: 'Web search enabled',
-      detail: 'Minimal public query only',
+      kind: 'search',
+      label: webSearchMode === 'deep' ? 'Deep research' : 'Quick search',
+      detail: webSearchMode === 'deep' ? 'Multi-source · tap for Quick' : 'Fast lookup · tap for Deep',
+      onPress: () => setWebSearchMode(m => (m === 'quick' ? 'deep' : 'quick')),
       onRemove: () => setWebSearchEnabled(false),
     });
   }
@@ -979,6 +1016,20 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
           {__DEV__ && lastTps !== null && <Text style={styles.preferenceMeta}>{lastTps} tokens/sec</Text>}
           <DaybookAction label="Appearance" onPress={() => setSettings('appearance')} />
           <DaybookAction label="History & Workspaces" onPress={() => { setSettings(undefined); setSessionsOpen(true); }} />
+          <DaybookAction
+            label={braveApiKey ? 'Brave Search API · Key set' : 'Brave Search API · Optional'}
+            onPress={() => {
+              if (braveApiKey) {
+                setBraveApiKey('');
+                Alert.alert('Brave API key cleared', 'Switched back to free Wikipedia/Open-Meteo/DuckDuckGo lookup.');
+              } else {
+                Alert.alert(
+                  'Configure Brave Search API',
+                  'Set a Brave Search API key locally via storage or keep using free Wikipedia/Open-Meteo lookup.',
+                );
+              }
+            }}
+          />
           <DaybookAction label="Clear web search cache" onPress={() => {
             clearWebSearchCache();
             Alert.alert('Web search cache cleared', 'All cached public search snippets have been removed.');
