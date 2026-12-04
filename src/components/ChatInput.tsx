@@ -528,7 +528,7 @@ const makeStyles = (palette: Palette) => StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: palette.line,
   },
-  plusBtnActive: { borderColor: palette.pine, backgroundColor: palette.mintSoft },
+  plusBtnActive: { borderColor: palette.pine },
 
   pill: {
     flex: 1,

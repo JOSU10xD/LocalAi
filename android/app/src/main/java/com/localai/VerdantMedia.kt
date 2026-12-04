@@ -817,6 +817,7 @@ class VerdantGlassAndroidView(context: Context) : View(context) {
   private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
   private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val rect = android.graphics.RectF()
+  private val rimRect = android.graphics.RectF()
   private val density = context.resources.displayMetrics.density
 
   init {
@@ -873,16 +874,24 @@ class VerdantGlassAndroidView(context: Context) : View(context) {
       rimPaint.strokeWidth = 1f * density
       return
     }
-    val topHighlight = Color.argb(if (darkMode) (if (isOverlay) 26 else 36) else (if (isOverlay) 160 else 184), 255, 255, 255)
-    val midBody = blendColor(baseColor, if (isOverlay) (if (darkMode) 0.74f else 0.78f) else (if (darkMode) 0.38f else 0.44f))
-    val tintBottom = if (tintColor != Color.TRANSPARENT) blendColor(tintColor, if (darkMode) 0.14f else 0.10f) else midBody
+    val topHighlight = if (darkMode) {
+      Color.argb(if (isOverlay) 24 else 34, 255, 255, 255)
+    } else {
+      Color.argb(if (isOverlay) 216 else 196, 255, 255, 255)
+    }
+    val midBody = blendColor(baseColor, if (isOverlay) (if (darkMode) 0.78f else 0.84f) else (if (darkMode) 0.36f else 0.44f))
+    val tintBottom = if (isOverlay && tintColor != Color.TRANSPARENT) {
+      blendColor(tintColor, if (darkMode) 0.82f else 0.88f)
+    } else {
+      blendColor(baseColor, if (isOverlay) (if (darkMode) 0.74f else 0.80f) else (if (darkMode) 0.42f else 0.50f))
+    }
     fillPaint.shader = android.graphics.LinearGradient(
       0f, 0f, width.toFloat(), h,
       intArrayOf(topHighlight, midBody, tintBottom),
       floatArrayOf(0f, 0.48f, 1f),
       android.graphics.Shader.TileMode.CLAMP,
     )
-    rimPaint.color = Color.argb(if (darkMode) 72 else 218, 255, 255, 255)
+    rimPaint.color = Color.argb(if (darkMode) 76 else 224, 255, 255, 255)
     rimPaint.strokeWidth = 1.25f * density
   }
 
@@ -892,9 +901,9 @@ class VerdantGlassAndroidView(context: Context) : View(context) {
     canvas.drawRoundRect(rect, r, r, fillPaint)
     if (rimPaint.color != Color.TRANSPARENT) {
       val inset = rimPaint.strokeWidth * 0.5f
-      rect.inset(inset, inset)
-      canvas.drawRoundRect(rect, (r - inset).coerceAtLeast(0f), (r - inset).coerceAtLeast(0f), rimPaint)
-      rect.inset(-inset, -inset)
+      rimRect.set(rect)
+      rimRect.inset(inset, inset)
+      canvas.drawRoundRect(rimRect, (r - inset).coerceAtLeast(0f), (r - inset).coerceAtLeast(0f), rimPaint)
     }
   }
 }
