@@ -23,41 +23,61 @@ const DOCK_ITEMS: Array<{ key: DaybookSection | 'Tools'; label: string; icon: Fo
   { key: 'Tools', label: 'Tools', icon: 'tools' },
 ];
 
+function DockTab({ item, active, reduceMotion, onPress }: {
+  item: { key: DaybookSection | 'Tools'; label: string; icon: FolioIconName };
+  active: boolean;
+  reduceMotion: boolean;
+  onPress: () => void;
+}) {
+  const { palette, styles } = useThemedStyles(makeStyles);
+  const { scale, onPressIn, onPressOut } = usePressScale(reduceMotion);
+  return (
+    <Animated.View style={[styles.tabWrap, { transform: [{ scale }] }]}>
+      <Pressable
+        accessibilityRole="tab"
+        accessibilityState={{ selected: active }}
+        onPressIn={onPressIn}
+        onPressOut={onPressOut}
+        onPress={onPress}
+        style={({ pressed }) => [styles.tab, active && styles.tabActive, pressed && styles.tabPressed]}>
+        <FolioIcon
+          name={item.icon}
+          size={17}
+          color={active ? palette.pine : palette.muted}
+          weight={active ? 'semibold' : 'regular'}
+        />
+        <Text style={[styles.tabText, active && styles.selectedText]}>{item.label}</Text>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
 /** Floating translucent 4-tab dock matching Nocturne Studio. */
 export function DaybookTabs({ current, onSelect, onTools }: {
   current: DaybookSection;
   onSelect: (section: DaybookSection) => void;
   onTools?: () => void;
 }) {
-  const { palette, styles } = useThemedStyles(makeStyles);
+  const { styles } = useThemedStyles(makeStyles);
+  const reduceMotion = useReduceMotion();
   const tactile = useTactile();
   return (
     <View style={styles.dockWrap} pointerEvents="box-none">
       <FolioSurface borderRadius={radius.pill} tone="card" style={styles.dock}>
         <View style={styles.dockRow} accessibilityRole="tablist">
-          {DOCK_ITEMS.map(item => {
-            const active = item.key === current;
-            return (
-              <Pressable
-                key={item.key}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                onPress={() => {
-                  tactile('selection');
-                  if (item.key === 'Tools') onTools?.();
-                  else onSelect(item.key);
-                }}
-                style={({ pressed }) => [styles.tab, active && styles.tabActive, pressed && styles.tabPressed]}>
-                <FolioIcon
-                  name={item.icon}
-                  size={17}
-                  color={active ? palette.pine : palette.muted}
-                  weight={active ? 'semibold' : 'regular'}
-                />
-                <Text style={[styles.tabText, active && styles.selectedText]}>{item.label}</Text>
-              </Pressable>
-            );
-          })}
+          {DOCK_ITEMS.map(item => (
+            <DockTab
+              key={item.key}
+              item={item}
+              active={item.key === current}
+              reduceMotion={reduceMotion}
+              onPress={() => {
+                tactile('selection');
+                if (item.key === 'Tools') onTools?.();
+                else onSelect(item.key);
+              }}
+            />
+          ))}
         </View>
       </FolioSurface>
     </View>
@@ -334,8 +354,9 @@ const makeStyles = (color: Palette) => StyleSheet.create({
     paddingVertical: 5,
     gap: 2,
   },
+  tabWrap: { flex: 1 },
   tab: {
-    flex: 1,
+    width: '100%',
     minHeight: 46,
     borderRadius: radius.pill,
     alignItems: 'center',

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Animated, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent,
+  Alert, Animated, BackHandler, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type GestureResponderEvent,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SessionAccess } from '../services/storage';
@@ -8,7 +8,8 @@ import { fontDisplay, fontMono, radius, typeScale, useAppearance, useThemedStyle
 import type { DaybookSection } from './Daybook';
 import { FolioIcon, type FolioIconName } from './FolioIcon';
 import { FolioSurface } from './FolioSurface';
-import { folioEase, useTactile } from './motion';
+import { folioEase, MOTION_TIMING, useEffectiveMotion, useTactile } from './motion';
+import { useReduceMotion } from './useReduceMotion';
 import { VerdantMark } from './VerdantMark';
 
 type SessionItem = ReturnType<SessionAccess['page']>['items'][number];
@@ -48,7 +49,9 @@ export function SidebarDrawer({
   onSelectWorkspace, onCreateWorkspace, onOpenTools, onOpenModels, onOpenSettings, onSetAppearanceMode,
 }: Props) {
   const { palette, styles } = useThemedStyles(makeStyles);
-  const { dark, motion } = useAppearance();
+  const { dark } = useAppearance();
+  const reduceMotion = useReduceMotion();
+  const effectiveMotion = useEffectiveMotion(reduceMotion);
   const tactile = useTactile();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -63,8 +66,19 @@ export function SidebarDrawer({
   const [workspaces, setWorkspaces] = useState(() => sessions.workspaces());
 
   const translateX = useRef(new Animated.Value(open ? 0 : -drawerWidth)).current;
+  const drawerAnim = useRef<Animated.CompositeAnimation | null>(null);
 
   useEffect(() => {
+    if (!open || Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onClose, open]);
+
+  useEffect(() => {
+    drawerAnim.current?.stop();
     if (open) {
       setMounted(true);
       try {
@@ -73,32 +87,38 @@ export function SidebarDrawer({
       } catch {
         setItems([]);
       }
-      if (motion === 'off') {
+      if (effectiveMotion === 'off') {
         translateX.setValue(0);
         return;
       }
-      Animated.spring(translateX, {
+      const anim = Animated.spring(translateX, {
         toValue: 0,
-        tension: motion === 'full' ? 76 : 96,
+        tension: effectiveMotion === 'full' ? 76 : 96,
         friction: 13,
         useNativeDriver: true,
-      }).start();
+      });
+      drawerAnim.current = anim;
+      anim.start();
+      return () => anim.stop();
     } else if (mounted) {
-      if (motion === 'off') {
+      if (effectiveMotion === 'off') {
         translateX.setValue(-drawerWidth);
         setMounted(false);
         return;
       }
-      Animated.timing(translateX, {
+      const anim = Animated.timing(translateX, {
         toValue: -drawerWidth,
-        duration: 190,
+        duration: MOTION_TIMING.navMs - 40,
         easing: folioEase,
         useNativeDriver: true,
-      }).start(({ finished }) => {
+      });
+      drawerAnim.current = anim;
+      anim.start(({ finished }) => {
         if (finished) setMounted(false);
       });
+      return () => anim.stop();
     }
-  }, [drawerWidth, motion, mounted, open, sessions, translateX, workspace]);
+  }, [drawerWidth, effectiveMotion, mounted, open, sessions, translateX, workspace]);
 
   const panResponder = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_evt, gesture) =>

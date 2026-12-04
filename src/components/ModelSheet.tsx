@@ -153,8 +153,10 @@ export function ModelCatalogPicker({
   onDelete?: (id: string) => void;
 }) {
   const { palette, styles } = useThemedStyles(makeStyles);
+  const reduceMotion = useReduceMotion();
   const tactile = useTactile();
   const [tab, setTab] = useState<'conversation' | 'voice'>('conversation');
+  const tabSettle = useFolioSettle(reduceMotion, tab);
   const voiceCaps = voiceCapabilities();
   const [offlineSpeech, setOfflineSpeech] = useState(false);
   const [installedVoice, setInstalledVoice] = useState<Set<string>>(() => new Set());
@@ -197,6 +199,7 @@ export function ModelCatalogPicker({
         </Pressable>
       </View>
 
+      <Animated.View style={{ opacity: tabSettle.opacity, transform: [{ translateY: tabSettle.translateY }] }}>
       {tab === 'conversation' ? (
         <View style={styles.cardList}>
           {visibleModels.map(m => {
@@ -319,6 +322,7 @@ export function ModelCatalogPicker({
           })}
         </View>
       )}
+      </Animated.View>
     </View>
   );
 }

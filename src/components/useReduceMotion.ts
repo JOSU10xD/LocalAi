@@ -33,11 +33,11 @@ export function useReduceMotion() {
     const update = (enabled: boolean) => {
       if (active) setReduceMotion(enabled);
     };
-    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', update);
-    AccessibilityInfo.isReduceMotionEnabled().then(update).catch(() => {});
+    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', update);
+    AccessibilityInfo.isReduceMotionEnabled?.()?.then(update).catch(() => {});
     return () => {
       active = false;
-      sub.remove();
+      sub?.remove?.();
     };
   }, []);
 
