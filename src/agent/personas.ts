@@ -97,7 +97,7 @@ export function buildMessages(
     ? `${persona.system}\n\n[Conversation memory from earlier: ${memoryNote}]`
     : persona.system;
   return [
-    { role: 'system', content: system },
+    { role: 'system', content: system + '\nThe app handles agenda changes through a preview and confirmation. Describe a confirmed agenda change only when the conversation includes the app receipt.' },
     ...turns.map(t => ({ role: t.role, content: t.content })),
   ];
 }

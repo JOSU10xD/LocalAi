@@ -1,65 +1,28 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { palette } from '../theme';
+import { fontDisplay, typeScale, useThemedStyles, type Palette } from '../theme';
+import { VerdantMark } from './VerdantMark';
 
 export function EmptyState() {
+  const { styles } = useThemedStyles(makeStyles);
   return (
-    <View style={styles.wrap}>
-      <View style={styles.card}>
-        <View style={styles.grove}>
-          <View style={[styles.stem, { height: 26 }]} />
-          <View style={[styles.stem, { height: 36 }]} />
-          <View style={[styles.stem, { height: 22 }]} />
-        </View>
-        <Text style={styles.title}>A quiet mind, on your phone.</Text>
-        <Text style={styles.body}>
-          Verdant runs entirely offline. Ask for ideas, explanations, drafts or
-          code — no account, no cloud, no trace.
-        </Text>
-        <View style={styles.examples}>
-          {['Explain photosynthesis simply', 'Draft a polite leave message', 'Python: read a CSV safely'].map(e => (
-            <View key={e} style={styles.ex}>
-              <Text style={styles.exText}>“{e}”</Text>
-            </View>
-          ))}
-        </View>
+    <View style={styles.block}>
+      <View style={styles.markWrap}>
+        <VerdantMark size={26} badge />
       </View>
+      <Text style={styles.eyebrow}>Private · Offline</Text>
+      <Text accessibilityRole="header" style={styles.title}>Start a conversation</Text>
+      <Text style={styles.detail}>
+        Ask a question, work through notes, or plan your day—everything runs locally on this device.
+      </Text>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: { padding: 20, alignItems: 'center' },
-  card: {
-    backgroundColor: palette.card,
-    borderWidth: 1,
-    borderColor: palette.line,
-    borderRadius: 24,
-    padding: 22,
-    width: '100%',
-    shadowColor: palette.shadow,
-    shadowOpacity: 0.35,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 2,
-  },
-  grove: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, marginBottom: 14 },
-  stem: {
-    width: 10,
-    borderRadius: 6,
-    backgroundColor: palette.sage,
-    opacity: 0.85,
-  },
-  title: { fontFamily: 'Georgia', fontSize: 24, color: palette.pineDeep, fontWeight: '700', lineHeight: 30 },
-  body: { marginTop: 8, fontSize: 14.5, lineHeight: 21, color: palette.inkSoft },
-  examples: { marginTop: 14, gap: 8 },
-  ex: {
-    backgroundColor: palette.mintSoft,
-    borderWidth: 1,
-    borderColor: palette.lineSoft,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  exText: { fontSize: 13, color: palette.inkSoft, fontStyle: 'italic' },
+const makeStyles = (color: Palette) => StyleSheet.create({
+  block: { paddingHorizontal: 24, paddingTop: 44, paddingBottom: 24, maxWidth: 480 },
+  markWrap: { marginBottom: 16, alignSelf: 'flex-start' },
+  eyebrow: { ...typeScale.eyebrow, color: color.muted, marginBottom: 6 },
+  title: { color: color.ink, fontSize: 27, lineHeight: 33, fontFamily: fontDisplay, letterSpacing: -0.5 },
+  detail: { color: color.muted, fontSize: 15.5, lineHeight: 23, marginTop: 10 },
 });

@@ -1,0 +1,18 @@
+{
+  "name": "verdant-browser-preview",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 4175 --strictPort"
+  },
+  "dependencies": {
+    "@sqlite.org/sqlite-wasm": "^3.50.4-build1",
+    "react": "19.1.4",
+    "react-dom": "19.1.4",
+    "react-native-web": "0.21.4"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "5.2.0",
+    "vite": "7.3.8"
+  }
+}

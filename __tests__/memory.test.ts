@@ -1,5 +1,5 @@
-import { buildWindow, estimateTokens, foldTurns, EMPTY_MEMORY } from '../src/agent/memory';
-import type { ChatTurn } from '../src/agent/personas';
+import { buildWindow, estimateTokens, fitPrompt, foldTurns, promptMessages, EMPTY_MEMORY } from '../src/agent/memory';
+import { PERSONAS, type ChatTurn } from '../src/agent/personas';
 
 function turn(role: 'user' | 'assistant', content: string): ChatTurn {
   return { role, content };
@@ -56,4 +56,21 @@ describe('buildWindow', () => {
     // newest turn always survives
     expect(liveTurns[liveTurns.length - 1]).toEqual(all[all.length - 1]);
   });
+});
+
+it('fits the formatted prompt and reply in context and includes at most four linked excerpts', async () => {
+  const persona = { ...PERSONAS.general, system: 'Offline assistant.', maxTokens: 16 };
+  const excerpts = Array.from({ length: 6 }, (_, index) => ({
+    source: `chat/other/message/${index}`, text: 'Reference about ferns',
+  }));
+  const count = async (messages: Array<{ content: string }>) =>
+    messages.reduce((total, message) => total + message.content.length + 4, 0);
+  const recent = [turn('user', 'An old question'), turn('assistant', 'An old answer'), turn('user', 'Tell me about ferns')];
+  const roomy = await fitPrompt(persona, recent, excerpts, 1400, count);
+  expect(roomy[0].content.match(/chat\/other\/message\//g)).toHaveLength(4);
+  expect(roomy[0].content).toContain('chat/other/message/0');
+  const tightContext = await count(promptMessages(persona, recent.slice(-1), [])) + persona.maxTokens + 10;
+  const tight = await fitPrompt(persona, recent, excerpts, tightContext, count);
+  expect(tight.at(-1)?.content).toBe('Tell me about ferns');
+  expect(await count(tight)).toBeLessThanOrEqual(tightContext - persona.maxTokens - 8);
 });

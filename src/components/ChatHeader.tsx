@@ -1,100 +1,118 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { palette } from '../theme';
+import { fontDisplay, fontMono, radius, useThemedStyles, type Palette } from '../theme';
+import { FolioIcon } from './FolioIcon';
+import { FolioSurface } from './FolioSurface';
+import { useTactile } from './motion';
+import { VerdantMark } from './VerdantMark';
 
-interface Props {
-  tokPerSec: number | null;
-  ready: boolean;
-  onClear: () => void;
-  onModels: () => void;
-}
+export function ChatHeader({ temporary, modelLabel, modeLabel, onMenu, onNewChat, onModelPress, onSettings }: {
+  temporary: boolean;
+  modelLabel?: string;
+  modeLabel?: string;
+  onMenu: () => void;
+  onNewChat: () => void;
+  onModelPress: () => void;
+  onSettings: () => void;
+}) {
+  const { palette, styles } = useThemedStyles(makeStyles);
+  const tactile = useTactile();
 
-export function ChatHeader({ tokPerSec, ready, onClear, onModels }: Props) {
-  const insets = useSafeAreaInsets();
   return (
-    <View style={[styles.wrap, { paddingTop: insets.top + 10 }]}>
-      <View style={styles.row}>
-        <View style={styles.brand}>
-          <View style={styles.mark}>
-            <View style={styles.sprout} />
-          </View>
-          <View>
-            <Text style={styles.name}>Verdant</Text>
-            <Text style={styles.sub}>offline · on-device</Text>
-          </View>
-        </View>
-        <View style={styles.pills}>
-          <View style={[styles.pill, ready ? styles.pillLive : styles.pillIdle]}>
-            <View style={[styles.dot, ready ? styles.dotLive : styles.dotIdle]} />
-            <Text style={styles.pillText}>
-              {ready ? (tokPerSec ? `${tokPerSec} tok/s` : 'ready') : 'loading'}
-            </Text>
-          </View>
-        </View>
-      </View>
-      <View style={styles.actions}>
-        <Pressable onPress={onModels} style={styles.chip}>
-          <Text style={styles.chipText}>Models</Text>
+    <View style={styles.bar}>
+      <View style={styles.leading}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open sidebar"
+          onPress={() => { tactile('light'); onMenu(); }}
+          style={({ pressed }) => [styles.circleWrap, pressed && styles.pressedFade]}>
+          <FolioSurface borderRadius={19} tone="card" style={styles.circleBtn}>
+            <FolioIcon name="sidebar" size={18} color={palette.ink} />
+          </FolioSurface>
         </Pressable>
-        <Pressable onPress={onClear} style={styles.chip}>
-          <Text style={styles.chipText}>Clear chat</Text>
+      </View>
+
+      <View style={styles.center}>
+        <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
+          {temporary ? 'Temporary chat' : 'Chat'}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Switch model or mode"
+          onPress={() => { tactile('selection'); onModelPress(); }}
+          style={({ pressed }) => [styles.modelPillWrap, pressed && styles.pressedFade]}>
+          <FolioSurface borderRadius={radius.pill} tone="card" style={styles.modelPill}>
+            <VerdantMark size={13} />
+            <Text style={styles.subtitle} numberOfLines={1}>
+              {[modelLabel, modeLabel].filter(Boolean).join(' · ')}
+            </Text>
+            <FolioIcon name="chevron-down" size={11} color={palette.muted} />
+          </FolioSurface>
+        </Pressable>
+      </View>
+
+      <View style={styles.trailing}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="New chat"
+          onPress={() => { tactile('light'); onNewChat(); }}
+          style={({ pressed }) => [styles.circleWrap, pressed && styles.pressedFade]}>
+          <FolioSurface borderRadius={19} tone="card" style={styles.circleBtn}>
+            <FolioIcon name="compose" size={17} color={palette.ink} />
+          </FolioSurface>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Settings"
+          onPress={() => { tactile('selection'); onSettings(); }}
+          style={({ pressed }) => [styles.circleWrap, pressed && styles.pressedFade]}>
+          <FolioSurface borderRadius={19} tone="card" style={styles.circleBtn}>
+            <FolioIcon name="settings" size={17} color={palette.ink} />
+          </FolioSurface>
         </Pressable>
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: {
-    backgroundColor: palette.paper,
-    borderBottomWidth: 1,
-    borderBottomColor: palette.lineSoft,
+const makeStyles = (color: Palette) => StyleSheet.create({
+  bar: {
+    flexDirection: 'row',
+    minHeight: 62,
     paddingHorizontal: 16,
-    paddingBottom: 10,
+    paddingTop: 8,
+    paddingBottom: 6,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  mark: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: palette.pine,
+  leading: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-start' },
+  center: {
     alignItems: 'center',
     justifyContent: 'center',
+    maxWidth: '62%',
   },
-  sprout: {
-    width: 13,
-    height: 18,
-    borderRadius: 8,
-    backgroundColor: palette.lime,
-    transform: [{ rotate: '24deg' }],
-  },
-  name: { fontFamily: 'Georgia', fontSize: 22, fontWeight: '700', color: palette.pineDeep, letterSpacing: 0.3 },
-  sub: { fontSize: 11.5, color: palette.muted, marginTop: 1 },
-  pills: { flexDirection: 'row' },
-  pill: {
+  title: { fontSize: 21, fontFamily: fontDisplay, color: color.ink, letterSpacing: -0.35, textAlign: 'center' },
+  modelPillWrap: { marginTop: 4, borderRadius: radius.pill },
+  modelPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: 999,
+    gap: 5,
     paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderWidth: 1,
+    paddingVertical: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: color.line,
   },
-  pillLive: { backgroundColor: palette.mintSoft, borderColor: palette.sage },
-  pillIdle: { backgroundColor: palette.cardTint, borderColor: palette.line },
-  dot: { width: 7, height: 7, borderRadius: 4, marginRight: 6 },
-  dotLive: { backgroundColor: palette.moss },
-  dotIdle: { backgroundColor: palette.amber },
-  pillText: { fontSize: 12, color: palette.inkSoft, fontWeight: '600' },
-  actions: { flexDirection: 'row', gap: 8, marginTop: 10 },
-  chip: {
-    borderWidth: 1,
-    borderColor: palette.line,
-    backgroundColor: palette.card,
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+  subtitle: { fontFamily: fontMono, fontSize: 11, color: color.inkSoft, letterSpacing: 0.2 },
+  trailing: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 6 },
+  circleWrap: { borderRadius: 19 },
+  circleBtn: {
+    width: 38,
+    height: 38,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: color.line,
   },
-  chipText: { fontSize: 12.5, color: palette.inkSoft, fontWeight: '600' },
+  pressedFade: { opacity: 0.78 },
 });

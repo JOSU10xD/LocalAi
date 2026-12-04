@@ -1,7 +1,7 @@
 # Verdant · Offline AI — React Native + llama.cpp (MiniCPM-1B)
 
 A beautiful, 100% offline AI chat app. The phone downloads one quantized
-GGUF model (~657MB MiniCPM-1B Q4) once, then chats forever with **zero
+GGUF model (~656 MiB MiniCPM-1B Q4) once, then chats forever with **zero
 internet, zero API keys, zero tracking** — inference runs on-device via
 [llama.rn](https://github.com/mybigday/llama.rn) (llama.cpp) on CPU/GPU.
 
@@ -31,7 +31,7 @@ Warm paper-beige + deep pine-green design. Not another purple-gradient bot.
 |---|---|---|
 | **Your PC** | Only these code files | ~5–15 MB |
 | **GitHub cloud** | SDK, NDK, Gradle, compilers | Runs on their servers, deleted after |
-| **Your phone** | App + MiniCPM model | ~60 MB app + ~657 MB model |
+| **Your phone** | App + MiniCPM model | App size varies + ~656 MiB model |
 
 You skip locally: Android Studio (~4GB), SDK (~12GB), NDK (~6GB),
 Gradle cache (~8GB), emulators (~15GB) — **~35–45GB saved.** ✅
@@ -39,7 +39,7 @@ Gradle cache (~8GB), emulators (~15GB) — **~35–45GB saved.** ✅
 ## 🚀 Get the APK (no PC build tools needed)
 
 1. Push this folder to a free GitHub repo (`main` branch).
-2. Open the repo → **Actions** → *Build Android APK (cloud)* → wait ~10–20 min.
+2. Open the repo → **Actions** → *Build Android APK (cloud)* → **Run workflow**.
 3. Download **`verdant-release-apk`** artifact **on your Android phone**.
 4. Install (allow *Install unknown apps*), open **Verdant**.
 5. Tap **Download MiniCPM 1B** on Wi-Fi → wait → chat offline forever. ✈️
@@ -52,19 +52,33 @@ Gradle cache (~8GB), emulators (~15GB) — **~35–45GB saved.** ✅
 
 | In-app name | File | Source |
 |---|---|---|
-| MiniCPM 1B · Q4 *(default)* | `MiniCPM5-1B-Q4_K_M.gguf` 657MB | `openbmb/MiniCPM5-1B-GGUF` |
-| MiniCPM 1B · Lite Q3 | Q3_K_M ~700MB | `mradermacher/MiniCPM5-1B-SFT-GGUF` |
-| Qwen 0.5B · Q8 *(tiny fallback)* | Q8_0 ~560MB | `Qwen/Qwen2.5-0.5B-Instruct-GGUF` |
+| MiniCPM 1B · Q4 *(default)* | Q4_K_M · 688,065,920 bytes | `openbmb/MiniCPM5-1B-GGUF` |
+| MiniCPM 1B · Lite Q3 | Q3_K_M · 580,982,688 bytes | `mradermacher/MiniCPM5-1B-SFT-GGUF` |
+| Qwen 0.5B · Q8 | Q8_0 · 675,710,816 bytes | `Qwen/Qwen2.5-0.5B-Instruct-GGUF` |
 
-Change URLs/sizes in `src/models.ts`. Files land in the app-private
-`.../files/models/` dir (scoped storage — no storage permission needed).
+Update the pinned URL, exact size and SHA-256 together in `src/models.ts`.
+Verified files land in the app-private `models/` directory.
+
+## iOS & Android builds
+
+- **iOS (macOS + Xcode):** The shared Xcode scheme is `Verdant` (`ios/Verdant.xcodeproj`, bundle ID `com.verdant.localai.dev`). Run `bash scripts/ios-debug.sh simulator` (or `simulator embedded`) on macOS with Xcode, CocoaPods, and Node 22.
+- **Android (Windows / Linux / macOS):** Run `npm run android:release` on Windows (`scripts/build-android-release.ps1`) or `./gradlew assembleRelease` from `android/` with JDK 17, Android SDK 36, NDK `27.1.12297006`, and CMake `3.22.1`.
+
+Based on [LocalAI](https://github.com/vivek123r/LocalAi). The evaluation pins live in `scripts/model-evaluation.json`. With Node 22+
+and the matching llama.cpp server, run the following on a local machine.
+The harness checks the exact files and binds inference to localhost. Desktop
+results supplement simulator and iPhone measurements.
+
+```powershell
+node scripts/evaluate-models.mjs <llama-server> <model-directory> <output.json>
+```
 
 ## 🛠 Project layout
 
 ```
 src/
   App.tsx                 boot: check model → setup | chat
-  theme.ts                beige/paper + pine design tokens
+  theme.ts                appearance modes and contrast-adjusted palettes
   models.ts               GGUF catalog (URLs, sizes, ctx)
   agent/
     personas.ts           4 system prompts + sampling params
@@ -72,24 +86,27 @@ src/
     orchestrator.ts       send/stream/stop/clear state machine (tested)
   services/
     llama.ts              llama.rn singleton (load/completion/stop/release)
-    downloader.ts         resumable HF download w/ progress + verify
-    storage.ts            AsyncStorage: history, model, persona
+    downloader.ts         resumable, staged model downloads with SHA-256 verification
+    storage.ts            private SQLite and legacy migration
+    documents.ts          immutable local source snapshots and citations
   components/             MessageBubble, ChatInput, ChatHeader,
                           PersonaChips, EmptyState, TypingDots
   screens/
     SetupScreen.tsx       first-launch download UX
     ChatScreen.tsx        chat + model sheet
 android/                  RN 0.81 (Kotlin, New Arch, Hermes, largeHeap)
-__tests__/                jest: memory + orchestrator
-.github/workflows/       cloud APK build
+ios/                      RN 0.81 Xcode and CocoaPods project
+__tests__/                Jest regression tests
+.github/workflows/       Android APK, iOS IPA and MobAI simulator
 ```
 
 ## 🧑‍💻 Local dev (optional — not needed for the APK)
 
 ```bash
-npm install          # pulls RN + llama.rn prebuilt jniLibs
-npx tsc --noEmit
-npx jest
+npm ci               # pulls RN + locked llama.rn native artifacts
+npm run typecheck
+npm run lint
+npm test -- --runInBand
 npx react-native run-android   # needs local SDK/NDK — or just use the cloud build
 ```
 
@@ -102,8 +119,11 @@ npx react-native run-android   # needs local SDK/NDK — or just use the cloud b
 
 ## 🔒 Privacy
 
-After the model download, the app makes **zero network calls**. Airplane-mode
-test it. Conversations live in AsyncStorage on-device; Clear chat wipes them.
+Inference, conversations, document extraction, citations, and photo sampling
+run on-device. Model downloads and the explicit document Fetch and Refresh
+actions use the network. Document requests contain the selected source URL.
+Clear chat deletes its stored messages and leaves independently imported
+documents available.
 
 ## 📄 License
 

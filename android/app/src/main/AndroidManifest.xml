@@ -4,6 +4,7 @@
          After that the app is 100% offline. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- DownloadManager fallback on some OEMs -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
@@ -11,8 +12,11 @@
     <application
       android:name=".MainApplication"
       android:label="@string/app_name"
-      android:icon="@android:drawable/sym_def_app_icon"
-      android:allowBackup="true"
+      android:icon="@mipmap/ic_launcher"
+      android:roundIcon="@mipmap/ic_launcher_round"
+      android:allowBackup="false"
+      android:fullBackupContent="false"
+      android:dataExtractionRules="@xml/data_extraction_rules"
       android:theme="@style/AppTheme"
       android:largeHeap="true"
       android:usesCleartextTraffic="false"

@@ -18,6 +18,10 @@ android/local.properties
 # iOS
 ios/Pods/
 ios/build/
+ios/.xcode.env.local
+*.xcuserstate
+xcuserdata/
+/dist/
 *.xcworkspace
 !default.xcworkspace
 
