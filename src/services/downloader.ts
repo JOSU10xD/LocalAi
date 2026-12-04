@@ -1,4 +1,4 @@
-﻿import type { ModelInfo } from '../models';
+import type { ModelInfo } from '../models';
 import { checkDownloadControl, discardTransfer, resumableOffset, transferAsset, type DownloadControl, type TransferIO } from './downloadTransfer';
 import { backgroundDownloads, backgroundDownloadStatus, followBackground } from './backgroundDownloads';
 
