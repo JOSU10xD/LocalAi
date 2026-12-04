@@ -20,7 +20,7 @@ Warm paper-beige + deep pine-green design. Not another purple-gradient bot.
     names, goals) so long chats stay coherent
   - `AgentOrchestrator` isolates UI from native code → unit-tested with a
     fake engine (`__tests__/`)
-- **3 switchable brains** (MiniCPM-1B Q4 default, Lite Q3, Qwen Tiny) with
+- **4 switchable models** (MiniCPM-1B Q4 default, Lite Q3, Qwen Tiny, LFM3-1.7B) with
   per-model download/delete in the Models sheet.
 - **Cloud build** — `.github/workflows/build-apk.yml` compiles NDK + Hermes +
   Gradle on GitHub servers; you just download the APK on your phone.
@@ -55,6 +55,7 @@ Gradle cache (~8GB), emulators (~15GB) — **~35–45GB saved.** ✅
 | MiniCPM 1B · Q4 *(default)* | Q4_K_M · 688,065,920 bytes | `openbmb/MiniCPM5-1B-GGUF` |
 | MiniCPM 1B · Lite Q3 | Q3_K_M · 580,982,688 bytes | `mradermacher/MiniCPM5-1B-SFT-GGUF` |
 | Qwen 0.5B · Q8 | Q8_0 · 675,710,816 bytes | `Qwen/Qwen2.5-0.5B-Instruct-GGUF` |
+| LFM3-1.7B · Q4 | Q4_K_M · 1,099,627,808 bytes | `LiquidAI/LFM3-1.7B-GGUF` |
 
 Update the pinned URL, exact size and SHA-256 together in `src/models.ts`.
 Verified files land in the app-private `models/` directory.

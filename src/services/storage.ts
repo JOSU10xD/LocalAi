@@ -174,6 +174,7 @@ export async function restoreStorage(fixture = false) {
     savedSec === 'Chat' || savedSec === 'Library' ? savedSec : 'Today';
   return {
     modelId: getPreference(db, 'model'),
+    modelDownloadId: getPreference(db, 'modelDownload'),
     commands,
     reminders,
     documents,
@@ -229,6 +230,11 @@ export type AgendaServices = Pick<Awaited<ReturnType<typeof restoreStorage>>, 'c
 export async function saveModelId(id: string) {
   const { db } = await storage();
   setPreference(db, 'model', id);
+}
+
+export async function saveModelDownloadId(id: string) {
+  const { db } = await storage();
+  setPreference(db, 'modelDownload', id);
 }
 
 export async function savePersona(mode: PersonaMode, fixture = false) {

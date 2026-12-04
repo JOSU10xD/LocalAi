@@ -4,7 +4,7 @@ import evaluation from '../scripts/model-evaluation.json';
  * Model catalog — GGUF builds that run on-device via llama.rn / llama.cpp.
  *
  * Default is MiniCPM-1B class (~700MB Q4_K_M), matching the requested
- * first-launch experience. Alternatives are smaller fallbacks for 3-4GB RAM phones.
+ * first-launch experience. The catalogue also includes lighter and larger options.
  */
 
 export interface ModelInfo {
@@ -68,6 +68,19 @@ export const MODELS: ModelInfo[] = [
     context: 4096,
     description:
       'Ultra-light emergency fallback. Small parameter count, runs on a wide range of devices, weaker reasoning.',
+  },
+  {
+    id: 'lfm3-1.7b-q4',
+    label: 'LFM3-1.7B · Q4',
+    shortLabel: 'LFM3-1.7B',
+    fileName: 'LFM3-1.7B-Q4_K_M.gguf',
+    url: 'https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/LFM3-1.7B-Q4_K_M.gguf',
+    sizeBytes: 1099627808,
+    sha256: '3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4',
+    sizeLabel: '1.10 GB',
+    quant: 'Q4_K_M',
+    context: 4096,
+    description: 'Liquid AI’s 1.7B text model for offline chat.',
   },
 ];
 

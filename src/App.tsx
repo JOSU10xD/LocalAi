@@ -1,6 +1,6 @@
 /**
  * Verdant — 100% offline AI chat.
- * Root: first-launch model check → setup (download) → chat (llama.cpp).
+ * Root: restore the workspace and manage model downloads.
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -9,7 +9,6 @@ import {
   Alert,
   AppState,
   Button,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
@@ -17,7 +16,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AgentOrchestrator } from './agent/orchestrator';
-import { AVAILABLE_MODELS, DEFAULT_MODEL, getModelById } from './models';
+import { AVAILABLE_MODELS, DEFAULT_MODEL, getModelById, type ModelInfo } from './models';
 import { llamaEngine } from './services/llama';
 import {
   cancelDownload,
@@ -28,19 +27,43 @@ import {
   pauseDownload,
   type DownloadProgress,
 } from './services/downloader';
-import { restoreStorage, saveModelId, type AgendaServices, type SessionAccess } from './services/storage';
+import { restoreStorage, saveModelDownloadId, saveModelId, type AgendaServices, type SessionAccess } from './services/storage';
 import { backgroundDownloadStatus } from './services/backgroundDownloads';
 import { AppearanceProvider, fontDisplay, useAppearance, useThemedStyles, type Palette } from './theme';
 import { SetupScreen } from './screens/SetupScreen';
 import { ChatScreen } from './screens/ChatScreen';
 import type { DocumentLibrary } from './services/documents';
 import type { MemoryStore } from './services/memoryStore';
-import { ModelRow, ModelSheet } from './components/ModelSheet';
 import { AtmosphericBackground } from './components/AtmosphericBackground';
 import { VerdantMark } from './components/VerdantMark';
 
-type Boot = 'checking' | 'setup' | 'chat' | 'storageError';
-type Phase = 'idle' | 'downloading' | 'paused' | 'verifying' | 'loading' | 'error';
+type Boot = 'checking' | 'chat' | 'storageError';
+type DownloadState = {
+  model: ModelInfo;
+  phase: 'idle' | 'downloading' | 'paused' | 'verifying' | 'ready' | 'error';
+  progress: DownloadProgress;
+  speed: number;
+  error?: string;
+};
+
+function downloadProgress(model: ModelInfo, bytes = 0): DownloadProgress {
+  return { fraction: bytes / model.sizeBytes, bytesWritten: bytes, contentLength: model.sizeBytes };
+}
+
+async function inspectDownload(model: ModelInfo) {
+  const transfer = await backgroundDownloadStatus(model).catch(() => undefined);
+  const bytes = transfer?.bytes ?? await partialDownloadBytes(model).catch(() => 0);
+  const failed = transfer?.phase === 'failed' || transfer?.phase === 'interrupted';
+  const running = transfer?.phase === 'running';
+  const state: DownloadState = {
+    model,
+    phase: running ? 'downloading' : failed ? 'error' : bytes || transfer?.phase === 'paused' ? 'paused' : 'idle',
+    progress: downloadProgress(model, bytes),
+    speed: 0,
+    error: failed ? transfer.message ?? 'The download was interrupted. Tap Retry.' : undefined,
+  };
+  return { state, running };
+}
 
 export default function App({ debugFixture }: { debugFixture?: boolean }) {
   return <AppearanceProvider><AppBody fixture={__DEV__ && debugFixture === true} /></AppearanceProvider>;
@@ -60,34 +83,67 @@ function AppBody({ fixture }: { fixture: boolean }) {
   const [memory, setMemory] = useState<MemoryStore>();
   const [crossChat, setCrossChat] = useState(false);
   const [initialSection, setInitialSection] = useState<'Today' | 'Chat' | 'Library'>('Today');
-  const [phase, setPhase] = useState<Phase>('idle');
-  const [progress, setProgress] = useState<DownloadProgress>({ fraction: 0, bytesWritten: 0, contentLength: 0 });
-  const [speed, setSpeed] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const [reattachDownload, setReattachDownload] = useState(false);
+  const [download, setDownload] = useState<DownloadState>();
+  const downloadOperation = useRef(false);
   const modelOperation = useRef(false);
-  const lastTick = useRef({ t: 0, bytes: 0 });
+  const activePath = useRef('');
 
-  const showModel = useCallback(async (id: string, showSetup = true) => {
-    const info = getModelById(id);
-    const stored = await modelExists(info);
-    const transfer = stored.exists ? undefined : await backgroundDownloadStatus(info).catch(() => undefined);
-    let bytes = 0;
-    if (!stored.exists) {
-      bytes = transfer && transfer.phase !== 'installed' ? transfer.bytes : await partialDownloadBytes(info).catch(() => 0);
-    }
-    setModelId(info.id);
-    setModelPath(stored.exists ? stored.path : '');
-    setProgress({ fraction: bytes / info.sizeBytes, bytesWritten: bytes, contentLength: info.sizeBytes });
-    setSpeed(0);
-    const running = transfer?.phase === 'running';
-    const failed = transfer?.phase === 'failed' || transfer?.phase === 'interrupted';
-    setPhase(running ? 'downloading' : failed ? 'error' : bytes || transfer?.phase === 'paused' ? 'paused' : 'idle');
-    setError(failed ? transfer.message ?? 'The download was interrupted. Tap Retry.' : null);
-    setReattachDownload(running);
-    setBoot(stored.exists || (!showSetup && !running) ? 'chat' : 'setup');
+  const showModel = useCallback((id: string, path: string) => {
+    activePath.current = path;
+    setModelId(id);
+    setModelPath(path);
   }, []);
+
+  const startDownload = useCallback(async (initial: DownloadState, attach = false) => {
+    if (downloadOperation.current || modelOperation.current) return;
+    downloadOperation.current = true;
+    const { model } = initial;
+    let state: DownloadState = { ...initial, phase: 'downloading', speed: 0, error: undefined };
+    setDownload(state);
+    const remembered = saveModelDownloadId(model.id).catch(() => {});
+    let lastTick = { time: Date.now(), bytes: initial.progress.bytesWritten };
+    try {
+      const path = await downloadModel(model, progress => {
+        const time = Date.now();
+        const elapsed = (time - lastTick.time) / 1000;
+        if (elapsed >= 0.5) {
+          state = { ...state, speed: Math.max(0, Math.round((progress.bytesWritten - lastTick.bytes) / elapsed)) };
+          lastTick = { time, bytes: progress.bytesWritten };
+        }
+        state = { ...state, progress };
+        setDownload(state);
+      }, () => {
+        state = { ...state, phase: 'verifying' };
+        setDownload(state);
+      }, attach);
+      if (!activePath.current && !modelOperation.current) {
+        modelOperation.current = true;
+        try {
+          await saveModelId(model.id);
+          showModel(model.id, path);
+        } finally {
+          modelOperation.current = false;
+        }
+      }
+      await remembered;
+      await saveModelDownloadId('').catch(() => {});
+      setDownload({ model, phase: 'ready', speed: 0, progress: downloadProgress(model, model.sizeBytes) });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/^Download paused/i.test(message)) {
+        const bytes = await partialDownloadBytes(model).catch(() => 0);
+        setDownload({ model, phase: 'paused', progress: downloadProgress(model, bytes), speed: 0 });
+      } else if (/^Download cancel/i.test(message)) {
+        await remembered;
+        await saveModelDownloadId('').catch(() => {});
+        setDownload({ model, phase: 'idle', progress: downloadProgress(model), speed: 0 });
+      } else {
+        setDownload({ ...state, phase: 'error', speed: 0, error: message.slice(0, 220) });
+      }
+    } finally {
+      downloadOperation.current = false;
+    }
+  }, [showModel]);
 
   useEffect(() => {
     let active = true;
@@ -107,8 +163,25 @@ function AppBody({ fixture }: { fixture: boolean }) {
       if (saved.migrationNeedsAttention) {
         Alert.alert('Chat import needs attention', 'Legacy data is still on this device. Verdant will try the import again on restart.');
       }
-      if (fixture) setBoot('chat');
-      else await showModel(saved.modelId ?? DEFAULT_MODEL.id, false);
+      if (!fixture) {
+        const model = getModelById(saved.modelId ?? DEFAULT_MODEL.id);
+        const stored = await modelExists(model);
+        if (!active) return;
+        showModel(model.id, stored.exists ? stored.path : '');
+      }
+      setBoot('chat');
+      if (fixture) return;
+      const pending = AVAILABLE_MODELS.find(model => model.id === saved.modelDownloadId);
+      const legacy = activePath.current ? undefined : getModelById(saved.modelId ?? DEFAULT_MODEL.id);
+      const model = pending ?? legacy;
+      if (!model) return;
+      const { state, running } = await inspectDownload(model);
+      if (!active || downloadOperation.current || modelOperation.current) return;
+      if (running || pending && (await modelExists(model)).exists) {
+        if (active) startDownload(state, running);
+      } else if (state.phase !== 'idle' && active && !downloadOperation.current && !modelOperation.current) {
+        setDownload(current => current ?? state);
+      }
     }
     restore().catch(() => {
       if (active) setBoot('storageError');
@@ -116,7 +189,7 @@ function AppBody({ fixture }: { fixture: boolean }) {
     return () => {
       active = false;
     };
-  }, [apply, bootAttempt, fixture, orchestrator, showModel]);
+  }, [apply, bootAttempt, fixture, orchestrator, showModel, startDownload]);
 
   useEffect(() => {
     if (!agenda) return;
@@ -136,117 +209,80 @@ function AppBody({ fixture }: { fixture: boolean }) {
     return () => subscription.remove();
   }, [agenda]);
 
-  const startDownload = useCallback(async (attach = false) => {
-    if (modelOperation.current) return;
-    modelOperation.current = true;
-    const info = getModelById(modelId);
-    setError(null);
-    setPhase('downloading');
-    setSpeed(0);
-    if (!attach) setProgress({ fraction: 0, bytesWritten: 0, contentLength: info.sizeBytes });
-    lastTick.current = { t: Date.now(), bytes: 0 };
-    try {
-      const dest = await downloadModel(info, p => {
-        setProgress(p);
-        const now = Date.now();
-        const dt = (now - lastTick.current.t) / 1000;
-        if (dt >= 0.5) {
-          setSpeed(Math.max(0, Math.round((p.bytesWritten - lastTick.current.bytes) / dt)));
-          lastTick.current = { t: now, bytes: p.bytesWritten };
-        }
-      }, () => setPhase('verifying'), attach);
-      setPhase('loading');
-      await saveModelId(info.id);
-      setModelPath(dest);
-      setPhase('idle');
-      setBoot('chat');
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      if (/^Download paused/i.test(message)) {
-        const bytes = await partialDownloadBytes(info).catch(() => 0);
-        setProgress({ fraction: bytes / info.sizeBytes, bytesWritten: bytes, contentLength: info.sizeBytes });
-        setPhase('paused');
-        setSpeed(0);
-      } else if (/cancel/i.test(message)) {
-        setPhase('idle');
-        setProgress({ fraction: 0, bytesWritten: 0, contentLength: info.sizeBytes });
-        setSpeed(0);
-      } else {
-        setPhase('error');
-        setError(message.slice(0, 220));
-      }
-    } finally {
-      modelOperation.current = false;
-    }
-  }, [modelId]);
-
-  useEffect(() => {
-    if (boot !== 'setup' || !reattachDownload) return;
-    setReattachDownload(false);
-    startDownload(true);
-  }, [boot, reattachDownload, startDownload]);
-
-  const cancel = useCallback(async () => {
-    if (modelOperation.current) {
-      await cancelDownload();
+  const cancel = useCallback(async (state: DownloadState) => {
+    if (downloadOperation.current) {
+      if (state.phase === 'downloading') await cancelDownload(state.model);
       return;
     }
-    modelOperation.current = true;
+    downloadOperation.current = true;
     try {
-      const info = getModelById(modelId);
-      await cancelDownload(info);
-      setProgress({ fraction: 0, bytesWritten: 0, contentLength: info.sizeBytes });
-      setPhase('idle');
-      setError(null);
+      await cancelDownload(state.model);
+      await saveModelDownloadId('').catch(() => {});
+      setDownload({ model: state.model, phase: 'idle', progress: downloadProgress(state.model), speed: 0 });
     } catch {
-      setPhase('error');
-      setError('Could not remove the partial download.');
-    } finally { modelOperation.current = false; }
-  }, [modelId]);
-
-  const needModel = useCallback(() => {
-    setPhase('idle');
-    setError(null);
-    setBoot('setup');
+      setDownload({ ...state, phase: 'error', error: 'Could not remove the partial download.' });
+    } finally {
+      downloadOperation.current = false;
+    }
   }, []);
 
-  const switchModel = useCallback(async (id: string) => {
-    if (id === modelId || modelOperation.current) return;
+  const selectModel = useCallback(async (id: string) => {
+    if (modelOperation.current) return;
     modelOperation.current = true;
-    setBoot('checking');
+    const model = getModelById(id);
     try {
-      await orchestrator.stop();
-      await llamaEngine.release();
-      await showModel(id);
-      await saveModelId(id);
-    } catch (e) {
-      await showModel(modelId);
-      Alert.alert('Could not switch models', String(e));
+      const stored = await modelExists(model);
+      if (stored.exists) {
+        if (stored.path !== activePath.current) {
+          await orchestrator.stop();
+          await llamaEngine.release();
+          await saveModelId(model.id);
+          showModel(model.id, stored.path);
+        }
+        return 'selected';
+      }
+      if (downloadOperation.current) return 'download';
+      const { state, running } = await inspectDownload(model);
+      if (running) {
+        modelOperation.current = false;
+        startDownload(state, true);
+      } else {
+        setDownload(state);
+      }
+      return 'download';
+    } catch (error) {
+      Alert.alert('Could not open model', String(error));
     } finally {
       modelOperation.current = false;
     }
-  }, [modelId, orchestrator, showModel]);
+  }, [orchestrator, showModel, startDownload]);
 
   const removeModel = useCallback(async () => {
-    if (modelOperation.current) return;
+    if (modelOperation.current || !activePath.current) return;
     modelOperation.current = true;
-    setBoot('checking');
     try {
       await orchestrator.stop();
       await llamaEngine.release();
       const selected = getModelById(modelId);
       await deleteModel(selected.fileName);
+      showModel(modelId, '');
+      setDownload(current => current?.model.id === modelId && current.phase === 'ready' ? undefined : current);
       if (selected.projector) await deleteModel(selected.projector.fileName);
-      await showModel(modelId);
-    } catch (e) {
-      await showModel(modelId);
-      Alert.alert('Could not delete the model', String(e));
+    } catch (error) {
+      Alert.alert('Could not delete the model', String(error));
     } finally {
       modelOperation.current = false;
     }
   }, [modelId, orchestrator, showModel]);
 
-  const model = getModelById(modelId);
+  const downloadStatus = download && {
+    idle: undefined,
+    downloading: `Downloading ${download.model.shortLabel} · ${Math.min(100, Math.round(download.progress.fraction * 100))}%`,
+    paused: `${download.model.shortLabel} download paused`,
+    verifying: `Verifying ${download.model.shortLabel}`,
+    ready: modelPath && modelId === download.model.id ? undefined : `${download.model.shortLabel} is ready`,
+    error: `${download.model.shortLabel} download needs attention`,
+  }[download.phase];
 
   return (
     <SafeAreaProvider>
@@ -260,26 +296,6 @@ function AppBody({ fixture }: { fixture: boolean }) {
             <ActivityIndicator color={palette.pine} style={styles.checkingSpinner} />
             <Text style={styles.checkingSub}>Opening workspace…</Text>
           </View>
-        )}
-
-        {boot === 'setup' && (
-          <SafeAreaView style={styles.flex} edges={['top', 'bottom', 'left', 'right']}>
-            <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-              <SetupScreen
-                model={model}
-                phase={phase}
-                progress={progress}
-                speed={speed}
-                error={error}
-                onDownload={() => { startDownload(); }}
-                onCancel={cancel}
-                onPause={pauseDownload}
-                onRetry={() => { startDownload(); }}
-                onPickModel={() => setPickerOpen(true)}
-                onLocalTools={() => setBoot('chat')}
-              />
-            </ScrollView>
-          </SafeAreaView>
         )}
 
         {boot === 'storageError' && (
@@ -305,30 +321,25 @@ function AppBody({ fixture }: { fixture: boolean }) {
             memory={memory}
             crossChat={crossChat}
             onRecallChange={setCrossChat}
-            onNeedModel={needModel}
-            onSwitchModel={switchModel}
+            downloadStatus={downloadStatus}
+            onSelectModel={selectModel}
             onDeleteModel={removeModel}
+            downloadDetails={download && (
+              <SetupScreen
+                model={download.model}
+                phase={download.phase}
+                progress={download.progress}
+                speed={download.speed}
+                error={download.error}
+                selected={!!modelPath && modelId === download.model.id}
+                onUse={() => { selectModel(download.model.id); }}
+                onDownload={() => { startDownload(download); }}
+                onCancel={() => { cancel(download); }}
+                onPause={() => pauseDownload(download.model)}
+              />
+            )}
           />
         )}
-
-        <ModelSheet
-          open={pickerOpen}
-          onClose={() => setPickerOpen(false)}
-          title="On-device models"
-          description="Larger models handle complex reasoning; smaller models respond faster on older phones.">
-          {AVAILABLE_MODELS.map(m => (
-            <ModelRow
-              key={m.id}
-              name={m.label + ' · ' + m.sizeLabel}
-              meta={m.description}
-              active={m.id === modelId}
-              onPress={() => {
-                setPickerOpen(false);
-                switchModel(m.id);
-              }}
-            />
-          ))}
-        </ModelSheet>
       </View>
     </SafeAreaProvider>
   );
@@ -336,8 +347,6 @@ function AppBody({ fixture }: { fixture: boolean }) {
 
 const makeStyles = (palette: Palette) => StyleSheet.create({
   root: { flex: 1, backgroundColor: palette.paper },
-  flex: { flex: 1 },
-  scroll: { flexGrow: 1, paddingBottom: 24 },
   checking: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 10 },
   checkingTitle: { fontSize: 30, fontFamily: fontDisplay, letterSpacing: -0.6, color: palette.ink, textAlign: 'center', marginTop: 6 },
   checkingSpinner: { marginTop: 6 },

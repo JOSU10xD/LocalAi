@@ -77,5 +77,5 @@ export function useVisionAttachment(projector: ModelInfo['projector'], sessionId
       busy.current = false;
     }
   };
-  return { input, progress, remove, take, select, cancel: () => cancelDownload() };
+  return { input, progress, remove, take, select, cancel: () => { if (projector) return cancelDownload(projector); } };
 }

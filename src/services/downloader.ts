@@ -88,25 +88,23 @@ export async function deleteModel(fileName: string): Promise<void> {
   await discardTransfer(nativeTransfer(), path);
 }
 
-let activeJob: DownloadControl | null = null;
+let activeJob: (DownloadControl & { fileName: string }) | null = null;
 
-export function pauseDownload() {
-  if (activeJob && !activeJob.stopped) {
+export function pauseDownload(model: ModelFile) {
+  if (activeJob?.fileName === model.fileName && !activeJob.stopped) {
     activeJob.stopped = 'pause';
     activeJob.abort?.();
   }
 }
 
-export async function cancelDownload(model?: ModelFile) {
-  if (activeJob) {
+export async function cancelDownload(model: ModelFile) {
+  if (activeJob?.fileName === model.fileName) {
     activeJob.stopped = 'cancel';
     activeJob.abort?.();
     return;
   }
-  if (model) {
-    await backgroundDownloads()?.stopModelDownload(model.fileName, true);
-    await discardTransfer(nativeTransfer(), modelFilePath(blobUtil().fs.dirs, model.fileName));
-  }
+  await backgroundDownloads()?.stopModelDownload(model.fileName, true);
+  await discardTransfer(nativeTransfer(), modelFilePath(blobUtil().fs.dirs, model.fileName));
 }
 
 export async function downloadModel(
@@ -120,7 +118,7 @@ export async function downloadModel(
   const dir = `${fs.dirs.DocumentDir}/models`;
   const dest = modelFilePath(fs.dirs, model.fileName);
   const io = nativeTransfer();
-  const job: DownloadControl = {};
+  const job = { fileName: model.fileName } as DownloadControl & { fileName: string };
   activeJob = job;
   try {
     if (!(await fs.exists(dir))) await fs.mkdir(dir);

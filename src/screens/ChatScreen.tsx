@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Alert,
   AppState,
@@ -53,13 +53,14 @@ interface Props {
   memory: MemoryStore;
   crossChat: boolean;
   onRecallChange: (enabled: boolean) => void;
-  onNeedModel: () => void;
-  onSwitchModel: (id: string) => void;
+  downloadStatus?: string;
+  downloadDetails?: ReactNode;
+  onSelectModel: (id: string) => Promise<'selected' | 'download' | undefined>;
   onDeleteModel: () => void;
 }
 
 export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Today', orchestrator, sessions, agenda, documents, memory, crossChat, onRecallChange,
-  onNeedModel, onSwitchModel, onDeleteModel }: Props) {
+  downloadStatus, downloadDetails, onSelectModel, onDeleteModel }: Props) {
   const { styles } = useThemedStyles(makeStyles);
   const { preference, apply } = useAppearance();
   const [persona, setPersona] = useState<PersonaMode>(() => orchestrator.getMode());
@@ -75,7 +76,7 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [suggestion, setSuggestion] = useState<{ text: string }>();
-  const [settings, setSettings] = useState<'main' | 'models' | 'appearance'>();
+  const [settings, setSettings] = useState<'main' | 'models' | 'download' | 'appearance'>();
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [agendaOpen, setAgendaOpen] = useState(false);
   const [agendaRequest, setAgendaRequest] = useState<ChatAgendaRequest>();
@@ -94,8 +95,9 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
   // stop button stays visible until streaming actually finishes.
   const [busy, setBusy] = useState(false);
   const ios = Platform.OS === 'ios';
+  const supportsKeyboardAvoidance = ios || Platform.OS === 'android';
   const { bottom } = useSafeAreaInsets();
-  const [keyboardVisible, setKeyboardVisible] = useState(() => ios && Keyboard.isVisible());
+  const [keyboardVisible, setKeyboardVisible] = useState(() => supportsKeyboardAvoidance && Keyboard.isVisible());
   const showSection = useCallback((next: DaybookSection) => {
     Keyboard.dismiss();
     setSection(next);
@@ -148,11 +150,11 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
   }, [fixture, ios, modelPath]);
 
   useEffect(() => {
-    if (!ios) return;
-    const show = Keyboard.addListener('keyboardWillShow', () => setKeyboardVisible(true));
-    const hide = Keyboard.addListener('keyboardWillHide', () => setKeyboardVisible(false));
+    if (!supportsKeyboardAvoidance) return;
+    const show = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardVisible(true));
+    const hide = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardVisible(false));
     return () => { show.remove(); hide.remove(); };
-  }, [ios]);
+  }, [ios, supportsKeyboardAvoidance]);
 
   useEffect(() => {
     if (__DEV__ && fixture) {
@@ -423,9 +425,15 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
   }, [agenda.commands]);
 
   return (
-    <KeyboardAvoidingView style={styles.safe} behavior={ios ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={styles.safe} behavior={supportsKeyboardAvoidance ? 'padding' : undefined}>
       <AtmosphericBackground />
       <SafeAreaView style={styles.flex} edges={['top', 'left', 'right']}>
+        {downloadStatus && (
+          <Pressable accessibilityRole="button" accessibilityHint="Open model download"
+            style={styles.downloadStatus} onPress={() => { Keyboard.dismiss(); setSettings('download'); }}>
+            <Text style={styles.downloadStatusText}>{downloadStatus}</Text>
+          </Pressable>
+        )}
         {section === 'Today' && (
           <TodayPage
             commands={agenda.commands}
@@ -465,8 +473,8 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
             <Text style={styles.errTitle}>{memoryPaused ? 'Model paused to free memory' : 'Could not load the model'}</Text>
             {!!engineError && <Text style={styles.errBody}>{engineError}</Text>}
             <Pressable accessibilityRole="button" style={styles.errBtn}
-              onPress={memoryPaused ? () => setMemoryPaused(false) : onNeedModel}>
-              <Text style={styles.errBtnText}>{memoryPaused ? 'Reload model' : 'Open setup'}</Text>
+              onPress={memoryPaused ? () => setMemoryPaused(false) : () => setSettings('models')}>
+              <Text style={styles.errBtnText}>{memoryPaused ? 'Reload model' : 'Open Models'}</Text>
             </Pressable>
           </View>
           )}
@@ -590,8 +598,13 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
       <ModelSheet
         open={!!settings}
         onClose={() => setSettings(undefined)}
-        title={settings === 'models' ? 'Models' : settings === 'appearance' ? 'Appearance' : 'Settings'}>
-        {settings && settings !== 'main' && <DaybookAction label="‹ Settings" onPress={() => setSettings('main')} />}
+        title={settings === 'models' ? 'Models' : settings === 'download' ? 'Model download' : settings === 'appearance' ? 'Appearance' : 'Settings'}>
+        {settings === 'download' && <>
+          <DaybookAction label="‹ Models" onPress={() => setSettings('models')} />
+          {downloadDetails}
+        </>}
+        {(settings === 'models' || settings === 'appearance') &&
+          <DaybookAction label="‹ Settings" onPress={() => setSettings('main')} />}
         {settings === 'main' && <>
           <DaybookAction label={`Models · ${fixture ? 'MiniCPM 1B' : modelPath ? getModelById(modelId).shortLabel : 'Choose a model'}`}
             onPress={() => setSettings('models')} />
@@ -615,22 +628,21 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
           </>}
         </>}
         {settings === 'appearance' && <AppearanceSheet inline commands={agenda.commands} onClose={() => setSettings('main')} />}
-        {settings === 'models' && <>{AVAILABLE_MODELS.map(m => (
+        {settings === 'models' && <>
+        {!!downloadStatus && <DaybookAction label={downloadStatus} onPress={() => setSettings('download')} />}
+        {AVAILABLE_MODELS.map(m => (
           <ModelRow
             key={m.id}
             name={m.label}
             meta={m.quant + ' · ' + m.sizeLabel}
-            active={m.id === modelId}
-            onPress={() => {
-              setSettings(undefined);
-              if (!fixture && m.id !== modelId) onSwitchModel(m.id);
+            active={m.id === modelId && (!!modelPath || !!fixture)}
+            onPress={async () => {
+              if (fixture) return;
+              const result = await onSelectModel(m.id);
+              if (result) setSettings(current => current === 'models' ? (result === 'download' ? 'download' : undefined) : current);
             }}
           />
         ))}
-        {!fixture && !modelPath && <Pressable accessibilityRole="button" style={styles.errBtn}
-          onPress={() => { setSettings(undefined); onNeedModel(); }}>
-          <Text style={styles.errBtnText}>Download selected model</Text>
-        </Pressable>}
         {!fixture && !!modelPath && <Pressable accessibilityRole="button" style={styles.dangerBtn} onPress={() => { setSettings(undefined); removeModel(); }}>
           <Text style={styles.dangerText}>Delete current model file</Text>
         </Pressable>}</>}
@@ -642,6 +654,8 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
 const makeStyles = (palette: Palette) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: palette.paper },
   flex: { flex: 1 },
+  downloadStatus: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 8, backgroundColor: palette.cardTint },
+  downloadStatusText: { color: palette.pine, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
   hidden: { display: 'none' },
   composerDock: { paddingBottom: 0 },
   edgeZone: { position: 'absolute', left: 0, top: 64, bottom: 72, width: 20, zIndex: 10 },
