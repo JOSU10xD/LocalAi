@@ -5,33 +5,6 @@
   "context": 4096,
   "candidates": [
     {
-      "id": "minicpm-control",
-      "repository": "openbmb/MiniCPM5-1B-GGUF",
-      "revision": "5385560dd3e232bcc3577fd9442c332cad2facbd",
-      "license": "apache-2.0",
-      "text": {
-        "file": "MiniCPM5-1B-Q4_K_M.gguf",
-        "bytes": 688065920,
-        "sha256": "81b64d05a23b17b34c475f42b3e72fbde62d4b92cc34541f7a8031d0752deafa"
-      }
-    },
-    {
-      "id": "qwen35-08b",
-      "repository": "ggml-org/Qwen3.5-0.8B-GGUF",
-      "revision": "1c0b5292de5ccd62235595d1557c0d70d46c3d9d",
-      "license": "apache-2.0",
-      "text": {
-        "file": "Qwen3.5-0.8B-Q4_0.gguf",
-        "bytes": 563036064,
-        "sha256": "57d1997790d1744fba5b40a7317df71ea5e2acee28c47e78f0cce39c0703f8cf"
-      },
-      "projector": {
-        "file": "mmproj-Qwen3.5-0.8B-Q8_0.gguf",
-        "bytes": 115923616,
-        "sha256": "6c956be1be0cedf25f0c0452c0ec3d084608a5207ffca064f28ced88ace4d84d"
-      }
-    },
-    {
       "id": "qwen35-2b",
       "repository": "unsloth/Qwen3.5-2B-GGUF",
       "revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
@@ -40,6 +13,30 @@
         "file": "Qwen3.5-2B-Q4_K_M.gguf",
         "bytes": 1280835840,
         "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+      },
+      "projector": {
+        "file": "mmproj-F16.gguf",
+        "localFile": "mmproj-Qwen3.5-2B-F16.gguf",
+        "bytes": 668227264,
+        "sha256": "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7"
+      }
+    },
+    {
+      "id": "qwen35-08b",
+      "repository": "unsloth/Qwen3.5-0.8B-GGUF",
+      "revision": "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+      "license": "apache-2.0",
+      "text": {
+        "file": "Qwen3.5-0.8B-Q4_K_M.gguf",
+        "bytes": 532517120,
+        "sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517"
+      },
+      "projector": {
+        "repository": "ggml-org/Qwen3.5-0.8B-GGUF",
+        "revision": "1c0b5292de5ccd62235595d1557c0d70d46c3d9d",
+        "file": "mmproj-Qwen3.5-0.8B-Q8_0.gguf",
+        "bytes": 115923616,
+        "sha256": "6c956be1be0cedf25f0c0452c0ec3d084608a5207ffca064f28ced88ace4d84d"
       }
     },
     {
@@ -56,6 +53,17 @@
         "file": "mmproj-LFM2.5-VL-1.6b-Q8_0.gguf",
         "bytes": 583109888,
         "sha256": "2ce89e610c56f3198ece2b86cf61743a08b9307279c89125eb2412ebb908689d"
+      }
+    },
+    {
+      "id": "minicpm-control",
+      "repository": "openbmb/MiniCPM5-1B-GGUF",
+      "revision": "5385560dd3e232bcc3577fd9442c332cad2facbd",
+      "license": "apache-2.0",
+      "text": {
+        "file": "MiniCPM5-1B-Q4_K_M.gguf",
+        "bytes": 688065920,
+        "sha256": "81b64d05a23b17b34c475f42b3e72fbde62d4b92cc34541f7a8031d0752deafa"
       }
     }
   ]

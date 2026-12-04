@@ -1,9 +1,12 @@
+const path = require('node:path');
+
 module.exports = {
   project: {
     android: {},
     ios: {},
   },
   dependencies: {
-    // llama.rn ships its own autolinking config; nothing to override.
+    // Whisper's package exports do not expose package.json to the RN CLI resolver.
+    'whisper.rn': { root: path.dirname(path.join(require.resolve('whisper.rn/index'), '../../../package.json')) },
   },
 };

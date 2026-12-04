@@ -100,8 +100,8 @@ it('loads a projector only for a local image and releases the old model before s
   for (const projectorPath of ['/projector', '/projector', '/other']) {
     await llamaEngine.completeVision(params, { imagePath: '/local/photo.png', projectorPath }, jest.fn());
   }
-  expect(initVision.mock.calls.map(([options]) => options.path)).toEqual(['/projector', '/other']);
-  expect(releaseVision).toHaveBeenCalledTimes(1);
+  expect(initVision.mock.calls.map(([options]) => options.path)).toEqual(['/projector', '/projector', '/other']);
+  expect(releaseVision).toHaveBeenCalledTimes(3);
   expect(first.completion.mock.calls.at(-1)?.[0].messages[0].content[1]).toEqual({
     type: 'image_url', image_url: { url: 'file:///local/photo.png' },
   });

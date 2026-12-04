@@ -46,7 +46,7 @@ final class ModelDownloads: NSObject, URLSessionDownloadDelegate {
   }
 
   private func validName(_ name: String) -> Bool {
-    name.range(of: #"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,119}\.gguf$"#, options: .regularExpression) != nil
+    name.range(of: #"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,119}\.(gguf|bin)$"#, options: .regularExpression) != nil
   }
 
   private func error(_ message: String) -> NSError {

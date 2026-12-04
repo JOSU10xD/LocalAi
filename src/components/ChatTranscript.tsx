@@ -30,20 +30,22 @@ const LiveReply = memo(function LiveReply({ initial, orchestrator, onCitation, r
   return message.text ? <MessageBubble msg={message} onCitation={onCitation} resolveCitation={resolveCitation} /> : <TypingDots />;
 });
 
-export const ChatTranscript = memo(function ChatTranscript({ orchestrator, ready, onCitation, resolveCitation, onRemember, renderCard }: {
+export const ChatTranscript = memo(function ChatTranscript({ orchestrator, ready, onCitation, resolveCitation, onRemember, renderCard, onSpeak, speakingId }: {
   orchestrator: AgentOrchestrator;
   ready: boolean;
   onCitation: (id: string) => void;
   resolveCitation?: (id: string) => CitationMeta | undefined;
   onRemember?: (id: string) => void;
   renderCard?: (card: ToolCard) => React.ReactNode;
+  onSpeak?: (msg: UIMessage) => void;
+  speakingId?: string | null;
 }) {
   const { styles } = useThemedStyles(makeStyles);
   const renderMessage = useCallback<ListRenderItem<UIMessage>>(({ item }) => (
     item.role === 'assistant' && (item.streaming || !item.text)
       ? <LiveReply key={item.id} initial={item} orchestrator={orchestrator} onCitation={onCitation} resolveCitation={resolveCitation} />
-      : <MessageBubble msg={item} onCitation={onCitation} resolveCitation={resolveCitation} onRemember={onRemember} renderCard={renderCard} />
-  ), [onCitation, onRemember, orchestrator, renderCard, resolveCitation]);
+      : <MessageBubble msg={item} onCitation={onCitation} resolveCitation={resolveCitation} onRemember={onRemember} renderCard={renderCard} onSpeak={onSpeak} speaking={speakingId === item.id} />
+  ), [onCitation, onRemember, onSpeak, orchestrator, renderCard, resolveCitation, speakingId]);
   const [messages, setMessages] = useState(() => orchestrator.snapshot());
   const list = useRef<FlatList<UIMessage>>(null);
   const scroll = useRef({ following: true, dragging: false, offset: 0, view: 0, content: 0 });

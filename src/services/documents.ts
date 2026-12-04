@@ -100,6 +100,8 @@ const selectEvidence = `SELECT e.id, e.document_id, e.locator, e.text, d.title, 
   FROM excerpts e JOIN documents d ON d.id = e.document_id`;
 
 export class DocumentLibrary {
+  private readonly inUse = new Map<string, number>();
+
   constructor(private db: Database, private io: DocumentAdapter, private cleanup: () => void, private now = Date.now) {}
 
   list() {
@@ -114,8 +116,8 @@ export class DocumentLibrary {
       }));
   }
 
-  excerpts(documentId: string) {
-    return this.db.execute(`${selectEvidence} WHERE d.id = ? ORDER BY e.rowid`, [documentId]).map(evidence);
+  excerpts(documentId: string, limit = -1) {
+    return this.db.execute(`${selectEvidence} WHERE d.id = ? ORDER BY e.rowid LIMIT ?`, [documentId, limit]).map(evidence);
   }
 
   citation(id: string) {
@@ -123,19 +125,20 @@ export class DocumentLibrary {
     return row ? evidence(row) : null;
   }
 
-  search(question: string, weather = false) {
+  search(question: string, weather = false, documentId?: string) {
     const tokens = question.normalize('NFC').toLowerCase().match(/[\p{L}\p{N}\p{M}]{2,}/gu) ?? [];
     const common = new Set(['what', 'when', 'where', 'from', 'this', 'that', 'the', 'about', 'give', 'tell', 'document', 'documents', 'please', 'with', 'does', 'says', 'current', 'today']);
     const query = [...new Set(tokens.filter(term => !common.has(term)))].slice(0, 20);
     const bulletin = weather ? this.latestWeather() : null;
     if (weather && !bulletin) return [];
-    if (!query.length) return [];
-    return this.db.execute(`${selectEvidence}
+    const scope = documentId ?? bulletin?.id;
+    const matches = query.length ? this.db.execute(`${selectEvidence}
       JOIN excerpt_search ON excerpt_search.rowid = e.rowid
       WHERE excerpt_search MATCH ?
-        ${bulletin ? 'AND d.id = ?' : ''}
+        ${scope ? 'AND d.id = ?' : ''}
       ORDER BY rank, d.checked_at DESC, e.rowid LIMIT 4`,
-      [query.map(term => `"${term}"`).join(' OR '), ...(bulletin ? [bulletin.id] : [])]).map(evidence);
+      [query.map(term => `"${term}"`).join(' OR '), ...(scope ? [scope] : [])]).map(evidence) : [];
+    return matches.length || !documentId ? matches : this.excerpts(documentId, 4);
   }
 
   latestWeather() {
@@ -152,6 +155,10 @@ export class DocumentLibrary {
     if (effective && !validDate(effective)) throw new Error('Use YYYY-MM-DD for the source date.');
     const selected = await this.io.pick();
     return selected ? this.ingest(selected, null, effective) : null;
+  }
+
+  async importPhoto(photo: StagedDocument) {
+    return this.ingest(photo, null);
   }
 
   async paste(input: string, title: string, effective?: string) {
@@ -188,7 +195,20 @@ export class DocumentLibrary {
     return String(refreshed.document_id);
   }
 
+  retainForMessage(id: string) {
+    this.inUse.set(id, (this.inUse.get(id) ?? 0) + 1);
+    let retained = true;
+    return () => {
+      if (!retained) return;
+      retained = false;
+      const remaining = (this.inUse.get(id) ?? 1) - 1;
+      if (remaining > 0) this.inUse.set(id, remaining);
+      else this.inUse.delete(id);
+    };
+  }
+
   remove(id: string) {
+    if (this.inUse.has(id)) throw new Error('Remove the attachment or wait for the reply before deleting this snapshot.');
     this.db.execute('DELETE FROM owned_files WHERE id = (SELECT file_id FROM documents WHERE id = ?)', [id]);
     this.cleanup();
   }
@@ -255,14 +275,14 @@ export function documentQuestion(text: string) {
 }
 
 export async function answerDocuments(library: Pick<DocumentLibrary, 'search' | 'latestWeather' | 'excerpts'>, question: string, weather: boolean,
-  engine: Engine | null, context: number, cancelled: () => boolean, now = Date.now()) {
-  const matches = library.search(question, weather);
+  engine: Engine | null, context: number, cancelled: () => boolean, now = Date.now(), documentId?: string) {
+  const matches = library.search(question, weather, documentId);
   const citations = matches.map(item => item.id);
   let weatherPrefix = '';
   if (weather) {
     const bulletin = library.latestWeather();
     if (!bulletin) return { text: 'No verified local IMD bulletin is available. Current conditions cannot be verified.', citations: [] };
-    const source = citations.length ? citations : library.excerpts(bulletin.id).slice(0, 1).map(part => part.id);
+    const source = citations.length ? citations : library.excerpts(bulletin.id, 1).map(part => part.id);
     if (now < bulletin.from || now >= bulletin.through) {
       const saved = matches[0]?.text.replace(/\s+/g, ' ').slice(0, 280);
       return {
@@ -278,7 +298,7 @@ export async function answerDocuments(library: Pick<DocumentLibrary, 'search' | 
     weatherPrefix = `IMD forecast issued ${bulletin.date}. Current conditions cannot be verified from a forecast.\n\n`;
   }
   if (!matches.length) return { text: 'No relevant evidence was found in your local documents.', citations: [] };
-  if (!weather && /\b(?:current|latest|today|right now|up to date)\b/i.test(question)) {
+  if (!documentId && !weather && /\b(?:current|latest|today|right now|up to date)\b/i.test(question)) {
     const fresh = matches.filter(item => item.effective && item.checked !== undefined
       && Date.parse(item.effective) <= now && now - Date.parse(item.effective) < 172800000 && now - item.checked < 86400000);
     if (!fresh.length) {
