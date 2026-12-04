@@ -879,11 +879,11 @@ class VerdantGlassAndroidView(context: Context) : View(context) {
     } else {
       Color.argb(if (isOverlay) 216 else 196, 255, 255, 255)
     }
-    val midBody = blendColor(baseColor, if (isOverlay) (if (darkMode) 0.78f else 0.84f) else (if (darkMode) 0.36f else 0.44f))
+    val midBody = blendColor(baseColor, if (isOverlay) (if (darkMode) 0.86f else 0.90f) else (if (darkMode) 0.36f else 0.44f))
     val tintBottom = if (isOverlay && tintColor != Color.TRANSPARENT) {
-      blendColor(tintColor, if (darkMode) 0.82f else 0.88f)
+      blendColor(tintColor, if (darkMode) 0.88f else 0.92f)
     } else {
-      blendColor(baseColor, if (isOverlay) (if (darkMode) 0.74f else 0.80f) else (if (darkMode) 0.42f else 0.50f))
+      blendColor(baseColor, if (isOverlay) (if (darkMode) 0.82f else 0.86f) else (if (darkMode) 0.42f else 0.50f))
     }
     fillPaint.shader = android.graphics.LinearGradient(
       0f, 0f, width.toFloat(), h,

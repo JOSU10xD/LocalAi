@@ -1,5 +1,5 @@
 import React, { memo, useMemo } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { fontMono, radius, useThemedStyles, type Palette } from '../theme';
 import type { ToolCard, UIMessage } from '../agent/orchestrator';
 import { FolioIcon } from './FolioIcon';
@@ -73,6 +73,31 @@ export const MessageBubble = memo(function MessageBubble({ msg, onCitation, reso
       {!!msg.citations?.length && (
         <View style={styles.sources}>
           {msg.citations.map((id, index) => {
+            const urlMatch = /^(.*?)\s+—\s+(https:\/\/\S+)$/.exec(id);
+            if (urlMatch) {
+              const title = urlMatch[1];
+              const url = urlMatch[2];
+              return (
+                <Pressable
+                  key={id}
+                  accessibilityRole="link"
+                  accessibilityLabel={`${title}, opens ${url}`}
+                  onPress={() => Linking.openURL(url).catch(() => {})}
+                  style={({ pressed }) => [pressed && styles.pressedFade]}>
+                  <FolioSurface borderRadius={radius.md} tone="card" style={styles.citationCard}>
+                    <NocturneThumbnail seed={url} size={40} />
+                    <View style={styles.citationBody}>
+                      <View style={styles.citationTitleRow}>
+                        <FolioIcon name="search" size={13} color={palette.inkSoft} />
+                        <Text style={styles.citationTitle} numberOfLines={1}>{title}</Text>
+                      </View>
+                      <Text style={styles.citationMeta} numberOfLines={1}>{url}</Text>
+                    </View>
+                    <FolioIcon name="external" size={15} color={palette.muted} />
+                  </FolioSurface>
+                </Pressable>
+              );
+            }
             const meta = resolveCitation?.(id);
             return (
               <Pressable

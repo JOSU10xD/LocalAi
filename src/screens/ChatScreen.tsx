@@ -15,14 +15,17 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { AgentOrchestrator, type StreamCallbacks, type ToolCard } from '../agent/orchestrator';
 import { createDebugEngine, longDaybookChat, seedDaybook } from '../agent/debugFixture';
 import { routeIntent } from '../agent/intent';
-import { PERSONAS, type PersonaMode } from '../agent/personas';
+import { buildMessages, PERSONAS, type PersonaMode } from '../agent/personas';
 import { ALL_KNOWN_MODELS, getModelById, hasSharedProjector } from '../models';
 import { deleteModel, modelExists } from '../services/downloader';
 import { llamaEngine } from '../services/llama';
+import { newId } from '../services/chatStore';
 import { savePersona, saveSection, type AgendaServices, type SessionAccess } from '../services/storage';
-import { displayAgenda, fieldsFor, type AgendaItem } from '../services/agenda';
-import { proposeAgendaFields } from '../services/chatCommands';
+import { displayAgenda, fieldsFor, normalizeAgenda, type AgendaFields, type AgendaItem } from '../services/agenda';
+import { isAffirmativeReply, isCancellationReply, proposeAgendaFields } from '../services/chatCommands';
+import type { CommandOrigin } from '../services/commands';
 import { answerDocuments, type DocumentLibrary } from '../services/documents';
+import { clearWebSearchCache, formatWebEvidencePrompt, runWebSearch } from '../services/webSearch';
 import { hasOfflineVoice, shouldUseOcrForImage, speakText, stopSpeaking } from '../services/voice';
 import { radius, useAppearance, useThemedStyles, type Palette, type WaveOrigin } from '../theme';
 import { ChatHeader } from '../components/ChatHeader';
@@ -36,7 +39,7 @@ import { AgendaSheet, type ChatAgendaRequest } from '../components/AgendaSheet';
 import { DocumentSheet } from '../components/DocumentSheet';
 import { AppearanceSheet } from '../components/AppearanceSheet';
 import { MemorySheet } from '../components/MemorySheet';
-import { ToolCardView } from '../components/ToolCard';
+import { PendingAgendaCard, ToolCardView } from '../components/ToolCard';
 import { useVisionAttachment } from '../components/useVisionAttachment';
 import { useVoiceCapture } from '../components/useVoiceCapture';
 import { mediaModule, removeVisionPhoto } from '../services/nativeDocuments';
@@ -114,6 +117,17 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
   // True for the whole generation (not just before the first token) so the
   // stop button stays visible until streaming actually finishes.
   const [busy, setBusy] = useState(false);
+  const [pendingAgenda, setPendingAgenda] = useState<{
+    operationId: string;
+    fields: AgendaFields;
+    origin: CommandOrigin;
+    chatKey: string;
+    error?: string;
+  }>();
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+  const [webSearchStatus, setWebSearchStatus] = useState<string>();
+  const webSearchAbort = useRef<AbortController | null>(null);
+  const activePending = pendingAgenda?.chatKey === chatKey ? pendingAgenda : undefined;
   const ios = Platform.OS === 'ios';
   const supportsKeyboardAvoidance = ios || Platform.OS === 'android';
   const { bottom } = useSafeAreaInsets();
@@ -209,18 +223,65 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
     return () => subscription.remove();
   }, [context, fixture, ios, modelPath, orchestrator]);
 
+  const confirmPendingAgenda = useCallback(async (pending: NonNullable<typeof activePending>) => {
+    const normalized = normalizeAgenda(pending.fields);
+    if (!normalized.draft) {
+      const msg = normalized.message ?? 'Enter a valid title, date (YYYY-MM-DD), and time (HH:MM).';
+      setPendingAgenda(prev => (prev?.operationId === pending.operationId ? { ...prev, error: msg } : prev));
+      return { ok: false as const, message: msg };
+    }
+    const proposed = agenda.commands.propose(
+      { command: 'agenda.create', operationId: pending.operationId, arguments: normalized.draft },
+      pending.origin,
+    );
+    if (proposed.status !== 'needs confirmation') {
+      const msg = proposed.status === 'error' ? proposed.message : 'Could not prepare this agenda entry.';
+      setPendingAgenda(prev => (prev?.operationId === pending.operationId ? { ...prev, error: msg } : prev));
+      return { ok: false as const, message: msg };
+    }
+    const confirmed = agenda.commands.confirm(
+      { command: 'agenda.create', operationId: pending.operationId, revision: proposed.revision },
+      pending.origin,
+    );
+    if (confirmed.status !== 'result') {
+      const msg = confirmed.status === 'error' ? confirmed.message : 'Could not save this agenda entry.';
+      setPendingAgenda(prev => (prev?.operationId === pending.operationId ? { ...prev, error: msg } : prev));
+      return { ok: false as const, message: msg };
+    }
+    setPendingAgenda(undefined);
+    let text = `Saved "${confirmed.value.title}" (${displayAgenda(confirmed.value)}) to Local Agenda.`;
+    if (normalized.draft.reminderAt !== undefined) {
+      try {
+        const status = await agenda.reminders.reconcile();
+        if (!status.allowed) {
+          text += ' Native reminder could not be scheduled because notification permission is denied.';
+        } else if (status.failed > 0) {
+          text += ` Native reminder failed for ${status.failed} item(s).`;
+        } else {
+          text += ' Reminder scheduled.';
+        }
+      } catch {
+        text += ' Native reminder could not be scheduled.';
+      }
+    }
+    return { ok: true as const, id: confirmed.value.id, text };
+  }, [agenda.commands, agenda.reminders]);
+
   const send = useCallback(
     async (text: string) => {
       const photoDraft = vision.input;
       const photoOcr = Boolean(photoDraft && shouldUseOcrForImage(text));
       const visualQuestion = Boolean(photoDraft && !photoOcr);
+      const pendingMatch = activePending && !attachedDoc && !photoDraft;
+      const affirmative = pendingMatch && isAffirmativeReply(text);
+      const cancelling = pendingMatch && isCancellationReply(text);
       const intent = attachedDoc || photoDraft ? { kind: 'chat' } as const : routeIntent(text);
       if (busy || orchestrator.isGenerating || voice.status) return false;
       if (visualQuestion && !projector) {
         Alert.alert('Vision model required', 'Choose a vision-capable model for this question, or ask to read the text in the photo.');
         return false;
       }
-      if (!engineReady && intent.kind === 'chat' && !attachedDoc && !photoOcr) {
+      if (!engineReady && !affirmative && !cancelling && intent.kind === 'chat' && !attachedDoc && !photoOcr) {
         Alert.alert('Model unavailable', modelPath ? 'The model must finish loading before you can ask this.'
           : 'Download a model for general chat. Local tools work without one.',
         modelPath ? undefined : [{ text: 'Cancel', style: 'cancel' }, { text: 'Choose model', onPress: () => setSettings('models') }]);
@@ -235,7 +296,19 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
       const sessionId = orchestrator.sessionId;
       let localReply: StreamCallbacks['localReply'];
       let releaseDocument: (() => void) | undefined;
-      if (photoDraft && photoOcr) {
+      if (affirmative && activePending) {
+        localReply = async () => {
+          const outcome = await confirmPendingAgenda(activePending);
+          return outcome.ok
+            ? { text: outcome.text, card: { kind: 'agenda', id: outcome.id } }
+            : outcome.message;
+        };
+      } else if (cancelling && activePending) {
+        localReply = () => {
+          setPendingAgenda(undefined);
+          return 'Cancelled. Nothing was added to your agenda.';
+        };
+      } else if (photoDraft && photoOcr) {
         localReply = async (engine, cancelled) => {
           const stage = mediaModule().stageVisionPhoto;
           if (!stage) return 'Photo text extraction is unavailable in this build.';
@@ -269,15 +342,12 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
         const origin = sessionId ? { kind: 'chat', sessionId } as const : { kind: 'manual' } as const;
         localReply = async (engine, cancelled, operationId) => {
           if (command.command === 'agenda.create') {
-            if (origin.kind === 'manual') return 'Open a saved chat or Agenda to create an event.';
             const fields = command.fields ?? (engine ? await proposeAgendaFields(text, engine, command.reminder)
               : { ...fieldsFor(), date: '', title: '', reminder: command.reminder });
             if (!cancelled()) {
-                setAgendaRequest({ origin, fields });
-              setEditingEvent(undefined);
-              setAgendaOpen(true);
+              setPendingAgenda({ operationId: newId(), fields, origin, chatKey });
             }
-            return 'Review the agenda entry to confirm it.';
+            return 'Review the confirmation card below and tap Confirm & Save (or reply "Yes") to add it to Local Agenda.';
           }
           if (command.command === 'checklist.show') {
             const result = agenda.commands.execute({ command: 'checklist.list' }, origin);
@@ -310,6 +380,47 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
           }
           return command.command === 'convert' ? `${result.value} ${command.to}` : String(result.value);
         };
+      } else if (webSearchEnabled && intent.kind === 'chat') {
+        localReply = async (engine, cancelled) => {
+          const controller = new AbortController();
+          webSearchAbort.current = controller;
+          try {
+            setWebSearchStatus('Searching…');
+            const searchRes = await runWebSearch(text, { enabled: true, signal: controller.signal });
+            if (cancelled() || controller.signal.aborted) return '';
+            setWebSearchStatus('Reading…');
+            const prompt = formatWebEvidencePrompt(text, searchRes);
+            if (!engine) {
+              return {
+                text: searchRes.results.length
+                  ? searchRes.results.map((r, i) => `[${i + 1}] ${r.title}: ${r.snippet}`).join('\n\n')
+                  : 'No public web results matched that query.',
+                citations: searchRes.citations,
+              };
+            }
+            setWebSearchStatus('Answering…');
+            const activePersona = PERSONAS[persona];
+            const modelLabel = fixture ? 'MiniCPM 1B' : getModelById(modelId).shortLabel;
+            const completion = await engine.completion({
+              messages: buildMessages(activePersona, [{ role: 'user', content: prompt }], undefined, modelLabel),
+              n_predict: activePersona.maxTokens,
+              temperature: activePersona.temperature,
+              top_p: activePersona.topP,
+              repeat_penalty: activePersona.repeatPenalty,
+              stop: ['<|im_end|>', '<|endoftext|>', 'User:', '\nUser:'],
+            }, () => {});
+            if (cancelled()) return '';
+            return { text: completion.text, citations: searchRes.citations };
+          } catch (err) {
+            if (controller.signal.aborted || cancelled()) return 'Web search cancelled.';
+            return err instanceof Error
+              ? `${err.message} Disable web search to continue offline.`
+              : 'Web search failed. Disable web search to continue offline.';
+          } finally {
+            setWebSearchStatus(undefined);
+            webSearchAbort.current = null;
+          }
+        };
       }
       setBusy(true);
       const photo = photoDraft ? vision.take() : undefined;
@@ -333,8 +444,8 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
         });
       return true;
     },
-    [agenda, apply, attachedDoc, documents, engineReady, fixturePhoto, busy, context, modelPath, orchestrator, vision,
-      chatKey, projector, voice.status],
+    [activePending, agenda, apply, attachedDoc, confirmPendingAgenda, documents, engineReady, fixture, fixturePhoto, busy, context, modelId, modelPath, orchestrator, persona, vision,
+      chatKey, projector, voice.status, webSearchEnabled],
   );
 
   const stop = useCallback(() => {
@@ -560,6 +671,15 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
       onRemove: () => setFixturePhoto(undefined),
     });
   }
+  if (webSearchEnabled) {
+    composerPreviews.push({
+      id: 'web-search',
+      kind: 'doc',
+      label: 'Web search enabled',
+      detail: 'Minimal public query only',
+      onRemove: () => setWebSearchEnabled(false),
+    });
+  }
   if (attachedDoc) {
     composerPreviews.push({
       id: `doc-${attachedDoc.id}`,
@@ -682,6 +802,33 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
             speakingId={speakingId} />
 
           <View style={[styles.composerDock, !keyboardVisible && { paddingBottom: Math.max(0, bottom - 4) }]}>
+            {activePending && (
+              <PendingAgendaCard
+                fields={activePending.fields}
+                error={activePending.error}
+                busy={busy}
+                onChange={next => setPendingAgenda(prev => (prev?.operationId === activePending.operationId ? { ...prev, fields: next, error: undefined } : prev))}
+                onConfirm={() => {
+                  confirmPendingAgenda(activePending).then(res => {
+                    if (res.ok) orchestrator.addLocalNote(res.text, { kind: 'agenda', id: res.id });
+                  });
+                }}
+                onEditSheet={() => {
+                  setAgendaRequest(
+                    activePending.origin.kind === 'chat'
+                      ? { origin: { kind: 'chat', sessionId: activePending.origin.sessionId }, fields: activePending.fields }
+                      : undefined,
+                  );
+                  setEditingEvent(undefined);
+                  setPendingAgenda(undefined);
+                  setAgendaOpen(true);
+                }}
+                onCancel={() => {
+                  setPendingAgenda(undefined);
+                  orchestrator.addLocalNote('Cancelled. Nothing was added to your agenda.');
+                }}
+              />
+            )}
             <ChatInput
               key={chatKey}
               ready
@@ -689,9 +836,16 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
               draft={drafts[chatKey] ?? ''}
               onDraftChange={text => setDrafts(prev => ({ ...prev, [chatKey]: text }))}
               onSend={send}
-              onStop={stop}
+              onStop={() => {
+                webSearchAbort.current?.abort();
+                stop();
+              }}
               suggestion={suggestion}
               previews={composerPreviews}
+              webSearchEnabled={webSearchEnabled}
+              onToggleWebSearch={() => setWebSearchEnabled(prev => !prev)}
+              webSearchStatus={webSearchStatus}
+              onCancelWebSearch={() => webSearchAbort.current?.abort()}
               onOpenCamera={fixture
                 ? () => setFixturePhoto('Sample camera capture.jpg')
                 : () => { selectPhoto(true); }}
@@ -825,6 +979,13 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
           {__DEV__ && lastTps !== null && <Text style={styles.preferenceMeta}>{lastTps} tokens/sec</Text>}
           <DaybookAction label="Appearance" onPress={() => setSettings('appearance')} />
           <DaybookAction label="History & Workspaces" onPress={() => { setSettings(undefined); setSessionsOpen(true); }} />
+          <DaybookAction label="Clear web search cache" onPress={() => {
+            clearWebSearchCache();
+            Alert.alert('Web search cache cleared', 'All cached public search snippets have been removed.');
+          }} />
+          <Text style={styles.preferenceMeta}>
+            Web search is off by default. When enabled, only a sanitized public query and your IP address are sent to Wikipedia/DuckDuckGo over HTTPS.
+          </Text>
           <Text accessibilityRole="header" style={styles.preferenceTitle}>Conversation mode</Text>
           <PersonaChips active={persona} onPick={pickPersona} />
           {__DEV__ && fixture && <>

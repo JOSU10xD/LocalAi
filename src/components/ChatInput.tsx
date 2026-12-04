@@ -51,6 +51,10 @@ interface Props {
   voiceStatus?: string;
   voiceRecording?: boolean;
   voiceAvailable?: boolean;
+  webSearchEnabled?: boolean;
+  onToggleWebSearch?: () => void;
+  webSearchStatus?: string;
+  onCancelWebSearch?: () => void;
 }
 
 interface MenuEntry {
@@ -156,6 +160,7 @@ export function ChatInput({
   ready, generating, draft, onDraftChange, onSend, onStop, suggestion,
   attachment, previews, onOpenCamera, onImportDocument, onOpenTools, onOpenLibrary,
   onVoice, onCancelVoice, voiceStatus, voiceRecording = false, voiceAvailable = false,
+  webSearchEnabled = false, onToggleWebSearch, webSearchStatus, onCancelWebSearch,
 }: Props) {
   const { palette, styles } = useThemedStyles(makeStyles);
   const tactile = useTactile();
@@ -265,6 +270,18 @@ export function ChatInput({
     });
   }
 
+  if (onToggleWebSearch) {
+    menuEntries.push({
+      key: 'web-search',
+      icon: 'search',
+      label: webSearchEnabled ? 'Disable web search' : 'Search the web',
+      hint: webSearchEnabled ? 'Return to offline-only chat' : 'Send minimal public query only',
+      active: webSearchEnabled,
+      disabled: generating,
+      onPress: onToggleWebSearch,
+    });
+  }
+
   const hasTray = menuEntries.length > 0;
 
   return (
@@ -296,6 +313,19 @@ export function ChatInput({
           </Text>
           {onCancelVoice && (
             <Pressable accessibilityRole="button" onPress={onCancelVoice}>
+              <Text style={styles.statusCancel}>Cancel</Text>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      {!!webSearchStatus && (
+        <View style={styles.statusRow}>
+          <Text style={styles.attachmentStatus} accessibilityLiveRegion="polite">
+            {webSearchStatus}
+          </Text>
+          {onCancelWebSearch && (
+            <Pressable accessibilityRole="button" onPress={onCancelWebSearch}>
               <Text style={styles.statusCancel}>Cancel</Text>
             </Pressable>
           )}
@@ -448,12 +478,12 @@ const makeStyles = (palette: Palette) => StyleSheet.create({
   },
   dismissBackdrop: {
     position: 'absolute',
-    top: -1600,
+    top: -2000,
     left: -120,
     right: -120,
     bottom: -120,
     backgroundColor: palette.scrim,
-    opacity: 0.45,
+    opacity: 0.62,
     zIndex: 25,
   },
   menuAnchor: {

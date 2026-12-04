@@ -1,10 +1,11 @@
 import React, { useState, useSyncExternalStore } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { ToolCard } from '../agent/orchestrator';
-import { displayAgenda, type AgendaItem } from '../services/agenda';
+import { addDays, dayAt, displayAgenda, type AgendaFields, type AgendaItem } from '../services/agenda';
 import type { ChartPoint, CommandRegistry } from '../services/commands';
 import { fontMono, radius, typeScale, useThemedStyles, type Palette } from '../theme';
 import { FolioIcon } from './FolioIcon';
+import { FolioSurface } from './FolioSurface';
 import { usePressScale, useTactile } from './motion';
 import { useReduceMotion } from './useReduceMotion';
 
@@ -34,10 +35,10 @@ export function ToolCardView({ card, commands, onEditEvent }: {
           onPressOut={cardPress.onPressOut}
           onPress={() => { tactile('selection'); onEditEvent(item); }}
           style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
-          <Text style={styles.eyebrow}>Local Agenda</Text>
+          <Text style={styles.eyebrow}>{item.reminderAt !== undefined ? 'Local Agenda · Reminder' : 'Local Agenda'}</Text>
           <Text style={styles.title}>{item.title}</Text>
           <Text style={styles.detail}>{displayAgenda(item)}</Text>
-          <Text style={styles.action}>Edit event →</Text>
+          <Text style={styles.action}>Edit or delete →</Text>
         </Pressable>
       </Animated.View>
     );
@@ -123,6 +124,108 @@ function Chart({ points }: { points?: ChartPoint[] }) {
   );
 }
 
+export function PendingAgendaCard({
+  fields,
+  onChange,
+  onConfirm,
+  onEditSheet,
+  onCancel,
+  error,
+  busy = false,
+}: {
+  fields: AgendaFields;
+  onChange: (next: AgendaFields) => void;
+  onConfirm: () => void;
+  onEditSheet: () => void;
+  onCancel: () => void;
+  error?: string;
+  busy?: boolean;
+}) {
+  const { palette, styles } = useThemedStyles(makeStyles);
+  const tactile = useTactile();
+  const today = dayAt(Date.now(), fields.timezone);
+  const tomorrow = addDays(today, 1);
+
+  return (
+    <FolioSurface borderRadius={radius.md} tone="card" intensity="overlay" style={styles.pendingWrap}>
+      <Text style={styles.eyebrow}>Pending Local Agenda · Review to Save</Text>
+      <TextInput
+        value={fields.title}
+        onChangeText={title => onChange({ ...fields, title })}
+        placeholder="Event title"
+        placeholderTextColor={palette.faint}
+        accessibilityLabel="Pending event title"
+        style={styles.pendingInput}
+      />
+      <View style={styles.pendingRow}>
+        <TextInput
+          value={fields.date}
+          onChangeText={date => onChange({ ...fields, date })}
+          placeholder="YYYY-MM-DD"
+          placeholderTextColor={palette.faint}
+          accessibilityLabel="Pending event date"
+          style={[styles.pendingInput, styles.pendingHalf]}
+        />
+        <TextInput
+          value={fields.time}
+          onChangeText={time => onChange({ ...fields, time })}
+          placeholder="HH:MM (24h)"
+          placeholderTextColor={palette.faint}
+          accessibilityLabel="Pending event time"
+          style={[styles.pendingInput, styles.pendingHalf]}
+        />
+      </View>
+      <View style={styles.pendingChips}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => { tactile('selection'); onChange({ ...fields, date: today }); }}
+          style={[styles.chip, fields.date === today && styles.chipActive]}>
+          <Text style={[styles.chipText, fields.date === today && styles.chipTextActive]}>Today</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => { tactile('selection'); onChange({ ...fields, date: tomorrow }); }}
+          style={[styles.chip, fields.date === tomorrow && styles.chipActive]}>
+          <Text style={[styles.chipText, fields.date === tomorrow && styles.chipTextActive]}>Tomorrow</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityState={{ checked: fields.reminder }}
+          onPress={() => { tactile('selection'); onChange({ ...fields, reminder: !fields.reminder }); }}
+          style={[styles.chip, fields.reminder && styles.chipActive]}>
+          <Text style={[styles.chipText, fields.reminder && styles.chipTextActive]}>
+            {fields.reminder ? 'Reminder: On' : 'Reminder: Off'}
+          </Text>
+        </Pressable>
+      </View>
+      {!!error && <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text>}
+      <View style={styles.pendingActions}>
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={() => { tactile('light'); onConfirm(); }}
+          style={({ pressed }) => [styles.confirmBtn, pressed && styles.pressed]}>
+          <Text style={styles.confirmBtnText}>Confirm & Save</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={() => { tactile('selection'); onEditSheet(); }}
+          style={({ pressed }) => [styles.secondaryBtn, pressed && styles.pressed]}>
+          <Text style={styles.secondaryBtnText}>More</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          disabled={busy}
+          onPress={() => { tactile('light'); onCancel(); }}
+          style={({ pressed }) => [styles.cancelBtn, pressed && styles.pressed]}>
+          <Text style={styles.cancelBtnText}>Cancel</Text>
+        </Pressable>
+      </View>
+    </FolioSurface>
+  );
+}
+
 const makeStyles = (color: Palette) => StyleSheet.create({
   card: {
     backgroundColor: color.card,
@@ -173,4 +276,68 @@ const makeStyles = (color: Palette) => StyleSheet.create({
   plus: { height: 6, borderRadius: 3, backgroundColor: color.pine },
   minus: { height: 6, borderRadius: 3, backgroundColor: color.amber },
   selectedReadout: { color: color.pine, fontSize: 13.5, fontWeight: '600', marginTop: 8 },
+  pendingWrap: {
+    marginHorizontal: 16,
+    marginBottom: 8,
+    padding: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: color.line,
+  },
+  pendingInput: {
+    marginTop: 6,
+    minHeight: 40,
+    borderRadius: radius.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: color.line,
+    backgroundColor: color.paper,
+    color: color.ink,
+    paddingHorizontal: 10,
+    fontSize: 14.5,
+  },
+  pendingRow: { flexDirection: 'row', gap: 8 },
+  pendingHalf: { flex: 1, fontFamily: fontMono },
+  pendingChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
+  chip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: color.line,
+    backgroundColor: color.paperDeep,
+  },
+  chipActive: { backgroundColor: color.mintSoft, borderColor: color.pine },
+  chipText: { fontSize: 12, fontWeight: '600', color: color.muted },
+  chipTextActive: { color: color.pine },
+  pendingActions: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  confirmBtn: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: radius.sm,
+    backgroundColor: color.pine,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  confirmBtnText: { color: color.onAccent, fontSize: 14, fontWeight: '600' },
+  secondaryBtn: {
+    minHeight: 42,
+    borderRadius: radius.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: color.line,
+    backgroundColor: color.paperDeep,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  secondaryBtnText: { color: color.ink, fontSize: 13.5, fontWeight: '600' },
+  cancelBtn: {
+    minHeight: 42,
+    borderRadius: radius.sm,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: color.danger,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  cancelBtnText: { color: color.danger, fontSize: 13.5, fontWeight: '600' },
 });
