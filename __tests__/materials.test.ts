@@ -1,6 +1,5 @@
-import { resolveSurfaceOpacity, rgba } from '../src/components/FolioSurface';
-import { defaultAppearance } from '../src/services/appearance';
-import { contrast } from '../src/services/appearance';
+import { resolveGlassTint, resolveSurfaceOpacity, rgba } from '../src/components/FolioSurface';
+import { builtInAccents, contrast, defaultAppearance } from '../src/services/appearance';
 import { themePalette } from '../src/theme';
 
 describe('material rendering & readability differentiation', () => {
@@ -46,6 +45,26 @@ describe('material rendering & readability differentiation', () => {
       const frostedOverlay = resolveSurfaceOpacity('frosted', dark, 'paper', 'overlay');
       expect(frostedOverlay).toBeGreaterThan(frostedSubtle);
       expect(frostedOverlay).toBeLessThan(1);
+    }
+  });
+
+  it('keeps subtle native glass untinted and uses theme-aware surface tint only for overlays', () => {
+    const light = themePalette(defaultAppearance, false);
+    const dark = themePalette(defaultAppearance, true);
+    expect(resolveGlassTint('card', 'subtle', light.card)).toBeUndefined();
+    expect(resolveGlassTint('card', 'subtle', dark.card)).toBeUndefined();
+    expect(resolveGlassTint('paper', 'overlay', light.paper)).toBe(light.paper);
+    expect(resolveGlassTint('paper', 'overlay', dark.paper)).toBe(dark.paper);
+  });
+
+  it('maintains WCAG AA >= 4.5:1 contrast across custom and built-in palettes in Light & Dark', () => {
+    for (const paletteName of Object.keys(builtInAccents) as Array<keyof typeof builtInAccents>) {
+      for (const dark of [false, true]) {
+        const p = themePalette({ ...defaultAppearance, palette: paletteName }, dark);
+        expect(contrast(p.ink, p.card)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(p.muted, p.card)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(p.faint, p.card)).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 

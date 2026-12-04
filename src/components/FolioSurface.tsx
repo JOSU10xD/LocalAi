@@ -31,6 +31,15 @@ export function rgba(hex: string, alpha: number): string {
 export type SurfaceTone = 'card' | 'paper' | 'content';
 export type SurfaceIntensity = 'subtle' | 'overlay';
 
+export function resolveGlassTint(
+  tone: SurfaceTone,
+  intensity: SurfaceIntensity,
+  baseHex: string,
+): string | undefined {
+  if (intensity === 'overlay' || tone === 'content') return baseHex;
+  return undefined;
+}
+
 export function resolveSurfaceOpacity(
   effective: MaterialMode,
   dark: boolean,
@@ -136,6 +145,9 @@ export function FolioSurface({
               : nativeFallbackColor,
         },
         style,
+        Platform.OS !== 'web' && NativeGlass && effective !== 'solid'
+          ? styles.transparentBg
+          : undefined,
         webMaterialStyle,
         glassBorderOverride,
       ]}>
@@ -148,7 +160,7 @@ export function FolioSurface({
           isDark={dark}
           cornerRadius={borderRadius}
           fallbackColor={baseHex}
-          glassTint={palette.pine}
+          glassTint={resolveGlassTint(tone, intensity, baseHex)}
           interactive={interactive}
           grouped={grouped}
         />
@@ -160,4 +172,5 @@ export function FolioSurface({
 
 const styles = StyleSheet.create({
   clip: { overflow: 'hidden' },
+  transparentBg: { backgroundColor: 'transparent' },
 });

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  AccessibilityInfo, Animated, findNodeHandle, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View,
+  AccessibilityInfo, Animated, findNodeHandle, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { DEFAULT_MODEL, LEGACY_MODELS, MODELS, VOICE_MODELS, type ModelInfo } from '../models';
@@ -25,9 +25,11 @@ interface Props {
 export function ModelSheet({ open, title, description, avoidKeyboard = false, closeLabel = 'Done', onClose, children }: Props) {
   const { palette, styles } = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   const reduceMotion = useReduceMotion();
   const heading = useRef<Text>(null);
   const ios = Platform.OS === 'ios';
+  const maxSheetHeight = Math.max(260, windowHeight - Math.max(insets.top + 12, 24));
   const { opacity, translateY } = useFolioSettle(reduceMotion, palette.paper + palette.pine + palette.moss, open);
 
   const focusHeading = useCallback(() => {
@@ -48,21 +50,20 @@ export function ModelSheet({ open, title, description, avoidKeyboard = false, cl
   return (
     <Modal
       visible={open}
-      transparent={!ios}
-      presentationStyle={ios ? 'pageSheet' : undefined}
-      allowSwipeDismissal={ios}
-      animationType={reduceMotion ? 'none' : 'slide'}
+      transparent
+      statusBarTranslucent
+      animationType="none"
       onRequestClose={onClose}
       onShow={focusHeading}>
-      <KeyboardAvoidingView style={ios ? styles.nativeSheet : styles.scrim} enabled={avoidKeyboard} behavior={ios ? 'padding' : undefined}>
-        {!ios && <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={onClose} />}
+      <KeyboardAvoidingView style={styles.scrim} enabled={avoidKeyboard} behavior={ios ? 'padding' : undefined}>
+        <Pressable accessible={false} style={StyleSheet.absoluteFill} onPress={onClose} />
         <Animated.View
           accessibilityViewIsModal
           onAccessibilityEscape={onClose}
-          style={[styles.sheet, ios && styles.iosSheet, { opacity, transform: [{ translateY }] }]}>
-          <FolioSurface borderRadius={ios ? 0 : radius.sheet} tone="paper" intensity="overlay" style={styles.sheetSurface}>
-            {!ios && <View style={styles.grabber} accessible={false} />}
-            <View style={[styles.heading, ios && {
+          style={[styles.sheet, { maxHeight: maxSheetHeight, opacity, transform: [{ translateY }] }]}>
+          <FolioSurface borderRadius={0} tone="paper" intensity="overlay" style={styles.sheetSurface}>
+            <View style={styles.grabber} accessible={false} />
+            <View style={[styles.heading, {
               marginLeft: Math.max(22, insets.left),
               marginRight: Math.max(22, insets.right),
             }]}>
@@ -81,7 +82,7 @@ export function ModelSheet({ open, title, description, avoidKeyboard = false, cl
               style={styles.scroll}
               contentContainerStyle={[
                 styles.content,
-                ios && {
+                {
                   paddingBottom: Math.max(24, insets.bottom + 14),
                   paddingLeft: Math.max(22, insets.left),
                   paddingRight: Math.max(22, insets.right),
@@ -328,9 +329,10 @@ export function ModelCatalogPicker({
 }
 
 const makeStyles = (palette: Palette) => StyleSheet.create({
-  scrim: { flex: 1, backgroundColor: palette.scrim, justifyContent: 'flex-end' },
+  scrim: { flex: 1, backgroundColor: palette.scrim, justifyContent: 'flex-end', alignItems: 'center' },
   sheet: {
-    maxHeight: '90%',
+    width: '100%',
+    maxWidth: 650,
     borderTopLeftRadius: radius.sheet,
     borderTopRightRadius: radius.sheet,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -338,8 +340,11 @@ const makeStyles = (palette: Palette) => StyleSheet.create({
     overflow: 'hidden',
   },
   sheetSurface: {
+    width: '100%',
     flexShrink: 1,
     maxHeight: '100%',
+    borderTopLeftRadius: radius.sheet,
+    borderTopRightRadius: radius.sheet,
   },
   grabber: {
     width: 36,
@@ -350,8 +355,6 @@ const makeStyles = (palette: Palette) => StyleSheet.create({
     marginTop: 10,
     marginBottom: 2,
   },
-  nativeSheet: { flex: 1, backgroundColor: palette.paper },
-  iosSheet: { flex: 1, maxHeight: '100%', width: '100%', maxWidth: 650, alignSelf: 'center', borderRadius: 0 },
   scroll: { flexGrow: 0, flexShrink: 1 },
   content: { paddingHorizontal: 22, paddingTop: 16, paddingBottom: 32 },
   heading: {
@@ -409,7 +412,7 @@ const makeStyles = (palette: Palette) => StyleSheet.create({
     borderColor: palette.lineSoft,
     gap: 8,
   },
-  modelCardActive: { borderColor: palette.pine, backgroundColor: palette.mintSoft },
+  modelCardActive: { borderColor: palette.pine },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   cardTitleWrap: { flex: 1, gap: 5 },
   badgeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },

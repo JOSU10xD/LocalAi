@@ -20,10 +20,10 @@ export const palette = {
   white: '#FFFDF8',
 
   // Ink
-  ink: '#151B16',
-  inkSoft: '#2E3730',
-  muted: '#454F46',
-  faint: '#525C53',
+  ink: '#0E140F',
+  inkSoft: '#1F2821',
+  muted: '#343F36',
+  faint: '#414D43',
 
   // Botanical & Luminous Sage
   pine: '#1E4631',
@@ -35,8 +35,8 @@ export const palette = {
   lime: '#DCE8C2',
 
   // Hairlines & Scrim
-  line: '#D4CEC0',
-  lineSoft: '#E3DDD0',
+  line: '#C6C0B2',
+  lineSoft: '#DDD7C9',
   shadow: 'rgba(18, 28, 20, 0.10)',
 
   // Status
@@ -59,10 +59,10 @@ const night: Palette = {
   white: '#18241A',
 
   // Ink (warm crisp ivory & sage-gray)
-  ink: '#F2EFE9',
-  inkSoft: '#DCE2D9',
-  muted: '#A8B3A7',
-  faint: '#9AA498',
+  ink: '#F5F3EE',
+  inkSoft: '#E3E8E0',
+  muted: '#B5C0B4',
+  faint: '#A4B0A3',
 
   // Restrained Luminous Sage
   pine: '#C5D9B2',

@@ -863,6 +863,8 @@ private final class VerdantMaterialView: UIView {
   }
 
   @objc private func refresh() {
+    alpha = 1
+    overrideUserInterfaceStyle = isDark ? .dark : .light
     if UIAccessibility.isReduceTransparencyEnabled || material == "solid" {
       effectView?.removeFromSuperview()
       effectView = nil
@@ -875,9 +877,10 @@ private final class VerdantMaterialView: UIView {
     if material == "glass", #available(iOS 26.0, *) {
       let glass = UIGlassEffect(style: .regular)
       glass.isInteractive = interactive
-      let tintAlpha: CGFloat = intensity == "overlay" ? (isDark ? 0.26 : 0.20) : (isDark ? 0.16 : 0.10)
-      if let tint = glassTint {
-        glass.tintColor = tint.withAlphaComponent(tintAlpha)
+      if intensity == "overlay", let tint = glassTint {
+        glass.tintColor = tint.withAlphaComponent(isDark ? 0.22 : 0.30)
+      } else {
+        glass.tintColor = nil
       }
       effect = glass
     } else if material == "glass" {
@@ -891,18 +894,26 @@ private final class VerdantMaterialView: UIView {
     }
     #else
     if material == "glass" {
-      effect = UIBlurEffect(style: isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight)
+      effect = UIBlurEffect(style: intensity == "overlay"
+        ? (isDark ? .systemMaterialDark : .systemMaterialLight)
+        : (isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight))
     } else {
-      effect = UIBlurEffect(style: isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
+      effect = UIBlurEffect(style: intensity == "overlay"
+        ? (isDark ? .systemThickMaterialDark : .systemThickMaterialLight)
+        : (isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight))
     }
     #endif
 
     if let existing = effectView {
+      existing.alpha = 1
+      existing.overrideUserInterfaceStyle = isDark ? .dark : .light
       existing.effect = effect
       existing.layer.cornerRadius = cornerRadius
       existing.layer.cornerCurve = .continuous
     } else {
       let blur = UIVisualEffectView(effect: effect)
+      blur.alpha = 1
+      blur.overrideUserInterfaceStyle = isDark ? .dark : .light
       blur.frame = bounds
       blur.autoresizingMask = [.flexibleWidth, .flexibleHeight]
       blur.clipsToBounds = true
