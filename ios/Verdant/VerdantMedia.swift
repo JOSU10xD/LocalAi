@@ -823,6 +823,7 @@ private final class VerdantMaterialView: UIView {
   private var effectView: UIVisualEffectView?
 
   @objc var material: String = "frosted" { didSet { refresh() } }
+  @objc var intensity: String = "subtle" { didSet { refresh() } }
   @objc var isDark: Bool = false { didSet { refresh() } }
   @objc var cornerRadius: CGFloat = 0 {
     didSet {
@@ -872,22 +873,21 @@ private final class VerdantMaterialView: UIView {
     let effect: UIVisualEffect
     #if compiler(>=6.2)
     if material == "glass", #available(iOS 26.0, *) {
-      if grouped {
-        let container = UIGlassContainerEffect()
-        container.spacing = 10
-        effect = container
-      } else {
-        let glass = UIGlassEffect(style: .regular)
-        glass.isInteractive = interactive
-        if let tint = glassTint {
-          glass.tintColor = tint.withAlphaComponent(isDark ? 0.18 : 0.12)
-        }
-        effect = glass
+      let glass = UIGlassEffect(style: .regular)
+      glass.isInteractive = interactive
+      let tintAlpha: CGFloat = intensity == "overlay" ? (isDark ? 0.26 : 0.20) : (isDark ? 0.16 : 0.10)
+      if let tint = glassTint {
+        glass.tintColor = tint.withAlphaComponent(tintAlpha)
       }
+      effect = glass
     } else if material == "glass" {
-      effect = UIBlurEffect(style: isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight)
+      effect = UIBlurEffect(style: intensity == "overlay"
+        ? (isDark ? .systemMaterialDark : .systemMaterialLight)
+        : (isDark ? .systemUltraThinMaterialDark : .systemUltraThinMaterialLight))
     } else {
-      effect = UIBlurEffect(style: isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
+      effect = UIBlurEffect(style: intensity == "overlay"
+        ? (isDark ? .systemThickMaterialDark : .systemThickMaterialLight)
+        : (isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight))
     }
     #else
     if material == "glass" {

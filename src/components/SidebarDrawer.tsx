@@ -203,6 +203,7 @@ export function SidebarDrawer({
         <FolioSurface
           borderRadius={0}
           tone="paper"
+          intensity="overlay"
           style={[
             styles.drawerSurface,
             {

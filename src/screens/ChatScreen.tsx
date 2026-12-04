@@ -24,10 +24,11 @@ import { displayAgenda, fieldsFor, type AgendaItem } from '../services/agenda';
 import { proposeAgendaFields } from '../services/chatCommands';
 import { answerDocuments, type DocumentLibrary } from '../services/documents';
 import { hasOfflineVoice, shouldUseOcrForImage, speakText, stopSpeaking } from '../services/voice';
-import { useAppearance, useThemedStyles, type Palette, type WaveOrigin } from '../theme';
+import { radius, useAppearance, useThemedStyles, type Palette, type WaveOrigin } from '../theme';
 import { ChatHeader } from '../components/ChatHeader';
 import { ChatInput, type ComposerAttachmentPreview } from '../components/ChatInput';
 import { ChatTranscript } from '../components/ChatTranscript';
+import { FolioSurface } from '../components/FolioSurface';
 import { ModelCatalogPicker, ModelSheet } from '../components/ModelSheet';
 import { PersonaChips } from '../components/PersonaChips';
 import { SessionSheet } from '../components/SessionSheet';
@@ -57,13 +58,14 @@ interface Props {
   crossChat: boolean;
   onRecallChange: (enabled: boolean) => void;
   downloadStatus?: string;
+  downloadFraction?: number;
   downloadDetails?: ReactNode;
   onSelectModel: (id: string) => Promise<'selected' | 'download' | undefined>;
   onDeleteModel: () => void;
 }
 
 export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Today', orchestrator, sessions, agenda, documents, memory, crossChat, onRecallChange,
-  downloadStatus, downloadDetails, onSelectModel, onDeleteModel }: Props) {
+  downloadStatus, downloadFraction, downloadDetails, onSelectModel, onDeleteModel }: Props) {
   const { styles } = useThemedStyles(makeStyles);
   const { preference, apply } = useAppearance();
   const [persona, setPersona] = useState<PersonaMode>(() => orchestrator.getMode());
@@ -606,10 +608,24 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
     <KeyboardAvoidingView style={styles.safe} behavior={supportsKeyboardAvoidance ? 'padding' : undefined}>
       <AtmosphericBackground />
       <SafeAreaView style={styles.flex} edges={['top', 'left', 'right']}>
-        {downloadStatus && (
-          <Pressable accessibilityRole="button" accessibilityHint="Open model download"
-            style={styles.downloadStatus} onPress={() => { Keyboard.dismiss(); setSettings('download'); }}>
-            <Text style={styles.downloadStatusText}>{downloadStatus}</Text>
+        {section !== 'Chat' && !!downloadStatus && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Model download: ${downloadStatus}`}
+            accessibilityHint="Open model download details"
+            style={styles.downloadBannerWrap}
+            onPress={() => { Keyboard.dismiss(); setSettings('download'); }}>
+            <FolioSurface borderRadius={radius.pill} tone="card" style={styles.downloadStatus}>
+              <Text style={styles.downloadStatusText} numberOfLines={1}>{downloadStatus}</Text>
+              <View style={styles.downloadTrack}>
+                <View
+                  style={[
+                    styles.downloadFill,
+                    { width: `${Math.round(Math.max(0, Math.min(1, downloadFraction ?? 0)) * 100)}%` },
+                  ]}
+                />
+              </View>
+            </FolioSurface>
           </Pressable>
         )}
         {section === 'Today' && (
@@ -641,9 +657,12 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
             temporary={temporary}
             modelLabel={activeModelLabel}
             modeLabel={PERSONAS[persona].label}
+            downloadStatus={downloadStatus}
+            downloadFraction={downloadFraction}
             onMenu={() => { Keyboard.dismiss(); setSidebarOpen(true); }}
             onNewChat={() => { Keyboard.dismiss(); selectSession(); }}
             onModelPress={() => { Keyboard.dismiss(); setSettings('models'); }}
+            onDownloadPress={() => { Keyboard.dismiss(); setSettings('download'); }}
             onSettings={() => { Keyboard.dismiss(); setSettings('main'); }}
           />
           {(engineError || memoryPaused) && (
@@ -847,8 +866,11 @@ export function ChatScreen({ modelId, modelPath, fixture, initialSection = 'Toda
 const makeStyles = (palette: Palette) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: palette.paper },
   flex: { flex: 1 },
-  downloadStatus: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 8, backgroundColor: palette.cardTint },
-  downloadStatusText: { color: palette.pine, fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  downloadBannerWrap: { alignSelf: 'center', marginTop: 6, marginBottom: 2, zIndex: 12 },
+  downloadStatus: { paddingHorizontal: 14, paddingVertical: 6, gap: 4, alignItems: 'center' },
+  downloadStatusText: { color: palette.pine, fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  downloadTrack: { width: 120, height: 2, borderRadius: 1, backgroundColor: palette.lineSoft, overflow: 'hidden' },
+  downloadFill: { height: '100%', backgroundColor: palette.pine, borderRadius: 1 },
   hidden: { display: 'none' },
   composerDock: {
     position: 'absolute',

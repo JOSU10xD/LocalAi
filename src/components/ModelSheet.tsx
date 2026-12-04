@@ -60,7 +60,7 @@ export function ModelSheet({ open, title, description, avoidKeyboard = false, cl
           accessibilityViewIsModal
           onAccessibilityEscape={onClose}
           style={[styles.sheet, ios && styles.iosSheet, { opacity, transform: [{ translateY }] }]}>
-          <FolioSurface borderRadius={ios ? 0 : radius.sheet} tone="paper" style={styles.sheetSurface}>
+          <FolioSurface borderRadius={ios ? 0 : radius.sheet} tone="paper" intensity="overlay" style={styles.sheetSurface}>
             {!ios && <View style={styles.grabber} accessible={false} />}
             <View style={[styles.heading, ios && {
               marginLeft: Math.max(22, insets.left),

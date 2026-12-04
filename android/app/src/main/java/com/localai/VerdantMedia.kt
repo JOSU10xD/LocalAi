@@ -71,7 +71,7 @@ private const val IMD_INDEX = "https://mausam.imd.gov.in/responsive/all_india_fo
 class VerdantMediaPackage : ReactPackage {
   override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> = listOf(VerdantMedia(context))
   override fun createViewManagers(context: ReactApplicationContext): List<ViewManager<*, *>> =
-    listOf(VerdantSymbolViewManager(), VerdantMarkViewManager())
+    listOf(VerdantSymbolViewManager(), VerdantMarkViewManager(), VerdantGlassViewManager())
 }
 
 private class VerdantMedia(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
@@ -768,6 +768,133 @@ class VerdantMarkAndroidView(context: Context) : View(context) {
     }
     rightRaw?.let {
       val p = Path(it); p.transform(matrix); paint.color = secondaryColor; canvas.drawPath(p, paint)
+    }
+  }
+}
+
+class VerdantGlassViewManager : SimpleViewManager<VerdantGlassAndroidView>() {
+  override fun getName() = "VerdantGlassView"
+  override fun createViewInstance(reactContext: ThemedReactContext) = VerdantGlassAndroidView(reactContext)
+
+  @ReactProp(name = "material")
+  fun setMaterial(view: VerdantGlassAndroidView, material: String?) {
+    view.update(material = material ?: "frosted")
+  }
+
+  @ReactProp(name = "intensity")
+  fun setIntensity(view: VerdantGlassAndroidView, intensity: String?) {
+    view.update(intensity = intensity ?: "subtle")
+  }
+
+  @ReactProp(name = "isDark")
+  fun setIsDark(view: VerdantGlassAndroidView, isDark: Boolean) {
+    view.update(isDark = isDark)
+  }
+
+  @ReactProp(name = "cornerRadius")
+  fun setCornerRadius(view: VerdantGlassAndroidView, radius: Float) {
+    view.update(cornerRadius = radius)
+  }
+
+  @ReactProp(name = "fallbackColor", customType = "Color")
+  fun setFallbackColor(view: VerdantGlassAndroidView, color: Int?) {
+    view.update(fallbackColor = color ?: Color.TRANSPARENT)
+  }
+
+  @ReactProp(name = "glassTint", customType = "Color")
+  fun setGlassTint(view: VerdantGlassAndroidView, color: Int?) {
+    view.update(glassTint = color ?: Color.TRANSPARENT)
+  }
+}
+
+class VerdantGlassAndroidView(context: Context) : View(context) {
+  private var materialMode = "frosted"
+  private var intensityMode = "subtle"
+  private var darkMode = false
+  private var radiusDp = 20f
+  private var baseColor = Color.TRANSPARENT
+  private var tintColor = Color.TRANSPARENT
+  private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+  private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+  private val rect = android.graphics.RectF()
+  private val density = context.resources.displayMetrics.density
+
+  init {
+    isClickable = false
+    isFocusable = false
+  }
+
+  fun update(
+    material: String = materialMode,
+    intensity: String = intensityMode,
+    isDark: Boolean = darkMode,
+    cornerRadius: Float = radiusDp,
+    fallbackColor: Int = baseColor,
+    glassTint: Int = tintColor,
+  ) {
+    materialMode = material
+    intensityMode = intensity
+    darkMode = isDark
+    radiusDp = cornerRadius
+    baseColor = fallbackColor
+    tintColor = glassTint
+    rebuildShader()
+    invalidate()
+  }
+
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    rect.set(0f, 0f, w.toFloat(), h.toFloat())
+    rebuildShader()
+  }
+
+  private fun blendColor(color: Int, alphaFraction: Float): Int {
+    val a = (alphaFraction.coerceIn(0f, 1f) * 255f).toInt()
+    return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color))
+  }
+
+  private fun rebuildShader() {
+    val h = height.toFloat()
+    if (h <= 0f) return
+    val powerSave = (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+    if (materialMode == "solid" || powerSave) {
+      fillPaint.shader = null
+      fillPaint.color = if (materialMode == "solid") baseColor else blendColor(baseColor, if (darkMode) 0.86f else 0.88f)
+      rimPaint.shader = null
+      rimPaint.color = Color.TRANSPARENT
+      return
+    }
+    val isOverlay = intensityMode == "overlay"
+    if (materialMode == "frosted") {
+      val top = blendColor(baseColor, if (isOverlay) (if (darkMode) 0.86f else 0.88f) else (if (darkMode) 0.78f else 0.82f))
+      val bot = blendColor(baseColor, if (isOverlay) (if (darkMode) 0.82f else 0.84f) else (if (darkMode) 0.72f else 0.76f))
+      fillPaint.shader = android.graphics.LinearGradient(0f, 0f, 0f, h, top, bot, android.graphics.Shader.TileMode.CLAMP)
+      rimPaint.color = Color.argb(if (darkMode) 22 else 110, 255, 255, 255)
+      rimPaint.strokeWidth = 1f * density
+      return
+    }
+    val topHighlight = Color.argb(if (darkMode) (if (isOverlay) 26 else 36) else (if (isOverlay) 160 else 184), 255, 255, 255)
+    val midBody = blendColor(baseColor, if (isOverlay) (if (darkMode) 0.74f else 0.78f) else (if (darkMode) 0.38f else 0.44f))
+    val tintBottom = if (tintColor != Color.TRANSPARENT) blendColor(tintColor, if (darkMode) 0.14f else 0.10f) else midBody
+    fillPaint.shader = android.graphics.LinearGradient(
+      0f, 0f, width.toFloat(), h,
+      intArrayOf(topHighlight, midBody, tintBottom),
+      floatArrayOf(0f, 0.48f, 1f),
+      android.graphics.Shader.TileMode.CLAMP,
+    )
+    rimPaint.color = Color.argb(if (darkMode) 72 else 218, 255, 255, 255)
+    rimPaint.strokeWidth = 1.25f * density
+  }
+
+  override fun onDraw(canvas: Canvas) {
+    if (width <= 0 || height <= 0) return
+    val r = radiusDp * density
+    canvas.drawRoundRect(rect, r, r, fillPaint)
+    if (rimPaint.color != Color.TRANSPARENT) {
+      val inset = rimPaint.strokeWidth * 0.5f
+      rect.inset(inset, inset)
+      canvas.drawRoundRect(rect, (r - inset).coerceAtLeast(0f), (r - inset).coerceAtLeast(0f), rimPaint)
+      rect.inset(-inset, -inset)
     }
   }
 }

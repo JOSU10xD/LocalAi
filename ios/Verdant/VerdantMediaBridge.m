@@ -39,6 +39,7 @@ RCT_EXPORT_VIEW_PROPERTY(secondaryColor, UIColor)
 
 @interface RCT_EXTERN_MODULE(VerdantGlassViewManager, RCTViewManager)
 RCT_EXPORT_VIEW_PROPERTY(material, NSString)
+RCT_EXPORT_VIEW_PROPERTY(intensity, NSString)
 RCT_EXPORT_VIEW_PROPERTY(isDark, BOOL)
 RCT_EXPORT_VIEW_PROPERTY(cornerRadius, CGFloat)
 RCT_EXPORT_VIEW_PROPERTY(fallbackColor, UIColor)
